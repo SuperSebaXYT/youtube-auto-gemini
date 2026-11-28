@@ -2,7 +2,7 @@
 FreeInference-backed text and vision gateway for Cosmic Curious.
 
 Text generation: DeepSeek V4 Flash.
-Image-based Visual QA: DeepSeek V4 Flash.
+Image-based Visual QA: Qwen3.6 35B.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 BASE_URL = os.environ.get("FREEINFERENCE_BASE_URL", "https://freeinference.org/v1").rstrip("/")
 TEXT_MODEL = "deepseek-v4-flash"
-VISION_MODEL = "deepseek-v4-flash"
+VISION_MODEL = "qwen3.6-35b"
 USAGE_PATH = Path(__file__).resolve().parent.parent / "state" / "freeinference_usage.json"
 
 
@@ -88,7 +88,7 @@ def _record_usage(model: str, usage) -> None:
 
 def _complete(prompt: str, *, model: str, max_output_tokens: int | None = None,
               json_mode: bool = False, images: list[tuple[bytes, str]] | None = None):
-    # Route strictly by input modality: text and image requests use DeepSeek V4 Flash.
+    # Route strictly by input modality: text uses DeepSeek; image requests use Qwen.
     # Caller-supplied model names cannot change either route.
     model = VISION_MODEL if images else TEXT_MODEL
     if not prompt.strip():
