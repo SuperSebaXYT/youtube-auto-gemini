@@ -148,8 +148,13 @@ def run_daily_brain(channel_id: str) -> dict:
     novelty_by_index = {
         int(x.get("index")) - 1: x
         for x in novelty_raw
-        if str(x.get("index", "")).isdigit()
+        if isinstance(x, dict) and str(x.get("index", "")).isdigit()
     }
+    if len(novelty_by_index) != len(candidates):
+        raise RuntimeError(
+            "Standard Novelty QA did not return a result for every candidate "
+            f"({len(novelty_by_index)}/{len(candidates)})."
+        )
 
     novelty_pass = []
 
@@ -186,8 +191,13 @@ def run_daily_brain(channel_id: str) -> dict:
     science_by_index = {
         int(x.get("index")) - 1: x
         for x in science_raw
-        if str(x.get("index", "")).isdigit()
+        if isinstance(x, dict) and str(x.get("index", "")).isdigit()
     }
+    if len(science_by_index) != len(novelty_pass):
+        raise RuntimeError(
+            "Standard Science QA did not return a result for every novelty-approved topic "
+            f"({len(science_by_index)}/{len(novelty_pass)})."
+        )
 
     science_pass = []
 
