@@ -173,7 +173,10 @@ def get_daily_brain_topic(
     else:
         # Preserve the ranking policy: Shorts start at winner #2.
         # If there is only one winner, it is eligible once.
-        start_index = 1 if len(winners) > 1 else 0
+        # Cosmic Curious publishes Shorts only, so it must consume the
+        # highest-ranked Winner Hunter result rather than skipping #1
+        # as the older long-form + Shorts distribution policy did.
+        start_index = 0 if channel_id == "cosmic_curious" else (1 if len(winners) > 1 else 0)
         candidates = winners[start_index:]
 
     selected_topic = None
@@ -222,5 +225,18 @@ def get_daily_brain_topic(
             "skipping this topic to avoid an untracked repeat."
         )
         return None
+
+    if channel_id == "cosmic_curious":
+        selected_record = next(
+            (
+                winner for winner in candidates
+                if _normalize_topic(winner.get("topic", "")) == _normalize_topic(selected_topic)
+            ),
+            {},
+        )
+        animal = str(selected_record.get("animal", "")).strip()
+        scientific_name = str(selected_record.get("scientific_name", "")).strip()
+        if animal and scientific_name:
+            return f"[ANIMAL: {animal} ({scientific_name})] {selected_topic}"
 
     return selected_topic
