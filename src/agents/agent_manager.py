@@ -197,10 +197,15 @@ def run_daily_brain(channel_id: str) -> dict:
             continue
         enriched = dict(item)
         source = candidates_by_topic.get(_topic_key(item["topic"]))
-        if source:
-            enriched["animal"] = source.get("animal", "")
-            enriched["scientific_name"] = source.get("scientific_name", "")
-            enriched["source"] = source.get("source", "direction")
+        if source is None:
+            print(
+                "Winner Hunter returned a topic that does not exactly match "
+                f"an approved candidate; rejecting it: {item['topic']}"
+            )
+            continue
+        enriched["animal"] = source.get("animal", "")
+        enriched["scientific_name"] = source.get("scientific_name", "")
+        enriched["source"] = source.get("source", "direction")
         enriched_winners.append(enriched)
     winners = enriched_winners
 
