@@ -78,6 +78,21 @@ class TopicIntelligenceTests(unittest.TestCase):
                     "animal": "Mantis shrimp",
                     "scientific_name": "Odontodactylus scyllarus",
                 },
+                {
+                    "topic": "Why lions live in social groups",
+                    "animal": "Lion",
+                    "scientific_name": "Panthera leo",
+                },
+                {
+                    "topic": "How octopuses camouflage instantly",
+                    "animal": "Common octopus",
+                    "scientific_name": "Octopus vulgaris",
+                },
+                {
+                    "topic": "How ravens solve multi-step puzzles",
+                    "animal": "Common raven",
+                    "scientific_name": "Corvus corax",
+                },
             ]
         }
         with patch(
@@ -92,11 +107,12 @@ class TopicIntelligenceTests(unittest.TestCase):
                 count=30,
             )
 
-        self.assertEqual(len(topics), 2)
+        self.assertEqual(len(topics), 5)
         self.assertEqual(
-            {item["scientific_name"] for item in topics},
-            {"Toxotes jaculatrix", "Odontodactylus scyllarus"},
+            len({item["scientific_name"] for item in topics}),
+            5,
         )
+        self.assertNotIn("Canis lupus", {item["scientific_name"] for item in topics})
 
 
 if __name__ == "__main__":
