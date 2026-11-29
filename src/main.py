@@ -21,6 +21,7 @@ import re
 import sys
 import tempfile
 import traceback
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
@@ -41,6 +42,68 @@ from src.generate_mascot_assets import generate_mascot_assets
 from src.upload_youtube import upload_video
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def _scheduled_slot_already_published(
+    channel_id: str,
+    scheduled_date: str,
+    scheduled_time: str,
+) -> bool:
+    """Return whether a public YouTube upload already exists in this UTC slot."""
+    token_path = os.environ.get("YOUTUBE_READONLY_TOKEN_PATH", "").strip()
+    if not token_path:
+        raise RuntimeError(
+            "Scheduled duplicate check requires YOUTUBE_READONLY_TOKEN_PATH. "
+            "Refusing to generate or upload without verifying YouTube history."
+        )
+
+    try:
+        slot_start = datetime.strptime(
+            f"{scheduled_date} {scheduled_time}",
+            "%Y-%m-%d %H:%M",
+        ).replace(tzinfo=timezone.utc)
+    except ValueError as exc:
+        raise ValueError(
+            f"Invalid scheduled slot: {scheduled_date} {scheduled_time} UTC"
+        ) from exc
+
+    slot_end = slot_start + timedelta(hours=1)
+
+    from src.agents.youtube_channel_videos import fetch_channel_videos
+
+    videos = fetch_channel_videos(token_path)
+    for video in videos:
+        if video.get("privacy_status") != "public":
+            continue
+
+        published_at = video.get("published_at")
+        if not published_at:
+            continue
+
+        try:
+            published_time = datetime.fromisoformat(
+                str(published_at).replace("Z", "+00:00")
+            )
+        except ValueError:
+            continue
+
+        if published_time.tzinfo is None:
+            published_time = published_time.replace(tzinfo=timezone.utc)
+
+        if slot_start <= published_time.astimezone(timezone.utc) < slot_end:
+            print(
+                "SCHEDULED SLOT ALREADY PUBLISHED: "
+                f"{video.get('video_id', 'unknown video')} "
+                f"was published at {published_at}. "
+                "Skipping generation and upload."
+            )
+            return True
+
+    print(
+        f"No public YouTube upload found for slot "
+        f"{scheduled_date} {scheduled_time} UTC."
+    )
+    return False
 
 
 def load_channel_config(channel_id: str) -> dict:
@@ -162,9 +225,29 @@ def _run_once(
     is_short: bool,
     privacy_status: str = "public",
     dry_run: bool = False,
+    run_mode: str = "manual",
+    scheduled_date: str | None = None,
+    scheduled_time: str | None = None,
 ) -> None:
 
     config = load_channel_config(channel_id)
+
+    if run_mode == "scheduled":
+        if not is_short:
+            raise RuntimeError(
+                "Scheduled duplicate protection currently supports Shorts only."
+            )
+        if not scheduled_date or not scheduled_time:
+            raise RuntimeError(
+                "Scheduled mode requires both --scheduled-date and --scheduled-slot."
+            )
+        if _scheduled_slot_already_published(
+            channel_id,
+            scheduled_date,
+            scheduled_time,
+        ):
+            print("SUCCESS: scheduled slot is already published; no work required.")
+            return
 
     # Cosmic Curious routes text tasks through DeepSeek; image-based Visual QA uses Qwen.
     os.environ["AI_PROVIDER"] = "freeinference"
@@ -659,6 +742,9 @@ def run(
     is_short: bool,
     privacy_status: str = "public",
     dry_run: bool = False,
+    run_mode: str = "manual",
+    scheduled_date: str | None = None,
+    scheduled_time: str | None = None,
 ) -> None:
     """
     Restart the complete video-generation attempt when the final
@@ -672,6 +758,9 @@ def run(
                 is_short,
                 privacy_status,
                 dry_run,
+                run_mode,
+                scheduled_date,
+                scheduled_time,
             )
         except VisualSourcingFailedError as exc:
             if attempt >= MAX_FULL_PIPELINE_ATTEMPTS:
@@ -729,6 +818,22 @@ if __name__ == "__main__":
     )
 
     parser.add_argument(
+        "--scheduled",
+        action="store_true",
+        help="Enable YouTube-history duplicate protection for scheduler runs.",
+    )
+
+    parser.add_argument(
+        "--scheduled-date",
+        help="UTC date of the scheduler slot (YYYY-MM-DD).",
+    )
+
+    parser.add_argument(
+        "--scheduled-slot",
+        help="UTC time of the scheduler slot (HH:MM).",
+    )
+
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help=(
@@ -746,6 +851,9 @@ if __name__ == "__main__":
             args.short,
             args.privacy,
             args.dry_run,
+            "scheduled" if args.scheduled else "manual",
+            args.scheduled_date,
+            args.scheduled_slot,
         )
 
     except Exception:

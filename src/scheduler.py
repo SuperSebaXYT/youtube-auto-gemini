@@ -413,6 +413,14 @@ def main():
                 if is_short:
                     cmd.append("--short")
 
+                cmd.extend([
+                    "--scheduled",
+                    "--scheduled-date",
+                    today,
+                    "--scheduled-slot",
+                    scheduled_time,
+                ])
+
                 _record_slot_attempt(
                     channel_id,
                     state,
