@@ -65,7 +65,11 @@ def _run_daily_brain_once(channel_id: str) -> dict:
     return result if isinstance(result, dict) else {}
 
 
-def _load_progress(progress_path: Path, day: str) -> dict:
+def _load_progress(
+    progress_path: Path,
+    day: str,
+    topic_intelligence_version: int | None = None,
+) -> dict:
     """Load today's progress, resetting stale or malformed state."""
     try:
         progress = (
@@ -76,13 +80,23 @@ def _load_progress(progress_path: Path, day: str) -> dict:
     except (json.JSONDecodeError, OSError):
         progress = {}
 
-    if not isinstance(progress, dict) or progress.get("date") != day:
-        return {
+    if (
+        not isinstance(progress, dict)
+        or progress.get("date") != day
+        or (
+            topic_intelligence_version is not None
+            and progress.get("topic_intelligence_version") != topic_intelligence_version
+        )
+    ):
+        result = {
             "date": day,
             "long_form_used": False,
             "shorts_used": 0,
             "used_topics": [],
         }
+        if topic_intelligence_version is not None:
+            result["topic_intelligence_version"] = topic_intelligence_version
+        return result
 
     # Migrate progress files created by older versions.
     progress.setdefault("long_form_used", False)
@@ -161,7 +175,11 @@ def get_daily_brain_topic(
     day = _today_utc()
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     progress_path = _brain_state_path(channel_id)
-    progress = _load_progress(progress_path, day)
+    progress = _load_progress(
+        progress_path,
+        day,
+        topic_intelligence_version=1 if channel_id == "cosmic_curious" else None,
+    )
 
     used_topics = {
         _normalize_topic(topic)
