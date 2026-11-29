@@ -38,8 +38,8 @@ resembling what has underperformed):
 """
 
     return run_json_batch(
-        "Chief Editor",
-        "Choose the strongest animal and wildlife video opportunities while protecting long-term channel quality.",
+        "Winner Hunter",
+        "Rank all QA-approved animal and wildlife topics using real channel Analytics, retention, engagement and proven performance patterns. Select the strongest topics while preserving some discovery diversity.",
         f"""
 Rank the candidates and choose the top {count}.
 
