@@ -67,6 +67,9 @@ Use these weighted dimensions:
 {performance_block}
 
 SCORING RULES:
+- Copy every selected "topic" EXACTLY from the supplied candidates. Do not
+  rewrite, shorten, paraphrase or combine candidate topic text. Exact topic
+  matching preserves species identity and duplicate protection.
 - "score" must be an integer from 1 to 100.
 - Scores MUST reflect genuine relative differences between candidates.
 - Do NOT assign identical or near-identical scores to every candidate.
