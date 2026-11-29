@@ -6,14 +6,15 @@ Runs the AI Daily Brain at most once per UTC day per channel and
 distributes its ranked winner list across that day's video slots.
 
 Long-form gets winner #1.
-Each Short gets the next unused ranked winner in order.
+Cosmic Curious Shorts use the full ranking starting at #1 because that
+channel is Shorts-only. Other channels retain the older #2-first policy.
 
 Topics are not reused by this module during the same UTC day.
 Channel-wide duplicate prevention remains the responsibility of
 generate_script.py.
 
-Fails safe at every step. Any failure returns None so generate_script.py
-can fall back to Trend Scout / static topic selection.
+Fails safe at every step. Any failure returns None; the caller decides
+whether a fallback source is allowed for that channel.
 """
 
 import json
@@ -130,8 +131,9 @@ def get_daily_brain_topic(
     Return one unused topic from today's ranked Daily Brain winners.
 
     Long-form uses winner #1.
-    Shorts use winners #2, #3, #4, etc., skipping already-used winners.
-    If only one winner exists, it can be used once, not repeatedly.
+    Cosmic Curious Shorts use winners #1, #2, #3, etc. because the channel
+    publishes Shorts only. Other channels retain the older #2-first policy.
+    Each winner can be used once per UTC day.
 
     Returns None on failure, exhaustion, or when Daily Brain is disabled.
     """
