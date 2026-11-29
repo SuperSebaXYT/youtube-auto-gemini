@@ -138,13 +138,29 @@ DIRECTIONS:
         review = by_index[i]
         if str(review.get("verdict", "")).upper() != "PASS":
             continue
-        try:
-            score = float(review.get("score", 0))
-        except (TypeError, ValueError):
-            score = 0.0
+        metric_keys = (
+            "analytics_fit", "curiosity", "novelty",
+            "visual_potential", "factual_potential", "diversity",
+        )
+        metrics = {}
+        for key in metric_keys:
+            try:
+                metrics[key] = max(1.0, min(10.0, float(review.get(key, 1))))
+            except (TypeError, ValueError):
+                metrics[key] = 1.0
+        weights = {
+            "analytics_fit": 0.25,
+            "curiosity": 0.20,
+            "novelty": 0.15,
+            "visual_potential": 0.15,
+            "factual_potential": 0.15,
+            "diversity": 0.10,
+        }
+        score = sum(metrics[key] * weight for key, weight in weights.items())
         approved.append({
             **direction,
-            "topic_search_score": max(0.0, min(10.0, score)),
+            "topic_search_score": round(score, 2),
+            "topic_search_metrics": metrics,
             "topic_search_reason": _clean(review.get("reason"), 180),
         })
     approved.sort(key=lambda x: x["topic_search_score"], reverse=True)
