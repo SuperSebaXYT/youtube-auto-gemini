@@ -9,23 +9,28 @@ from src.agents.topic_intelligence import (
 
 
 class TopicIntelligenceTests(unittest.TestCase):
-    def test_query_generator_keeps_random_discovery_share(self):
+    def test_query_generator_keeps_guided_and_random_discovery_share(self):
         directions = [{"direction": "Unusual animal senses", "viewer_angle": "hidden abilities"}]
-        model_queries = [
-            {"query": f"Direction prompt {index}", "source": "direction"}
-            for index in range(24)
-        ]
-        with patch(
-            "src.agents.topic_intelligence.run_json_batch",
-            return_value={"queries": model_queries},
-        ):
-            queries = generate_queries(directions, count=24, random_count=8)
+        for source in ("direction", "random_discovery"):
+            model_queries = [
+                {"query": f"{source} prompt {index}", "source": source}
+                for index in range(24)
+            ]
+            with patch(
+                "src.agents.topic_intelligence.run_json_batch",
+                return_value={"queries": model_queries},
+            ):
+                queries = generate_queries(directions, count=24, random_count=8)
 
-        self.assertEqual(len(queries), 24)
-        self.assertGreaterEqual(
-            sum(item["source"] == "random_discovery" for item in queries),
-            8,
-        )
+            self.assertEqual(len(queries), 24)
+            self.assertEqual(
+                sum(item["source"] == "random_discovery" for item in queries),
+                8,
+            )
+            self.assertEqual(
+                sum(item["source"] == "direction" for item in queries),
+                16,
+            )
 
     def test_topic_search_qa_requires_and_scores_every_direction(self):
         directions = [
