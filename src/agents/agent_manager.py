@@ -138,7 +138,7 @@ def run_daily_brain(channel_id: str) -> dict:
     print(f"Concrete candidate topics: {len(candidates)}")
     candidate_topics = [x["topic"] for x in candidates]
 
-    print("\nSTEP 2 — NOVELTY GUARDIAN")
+    print("\nSTEP 5A — STANDARD NOVELTY QA (ALL CANDIDATES)")
     novelty_raw = check_topics(
         channel_id,
         candidate_topics,
@@ -185,7 +185,7 @@ def run_daily_brain(channel_id: str) -> dict:
 
     science_input = [x["topic"] for x in novelty_pass]
 
-    print("\nSTEP 3 — SCIENCE GUARDIAN")
+    print("\nSTEP 5B — STANDARD SCIENCE QA (ALL APPROVED CANDIDATES)")
     science_raw = fact_check_topics(science_input)
 
     science_by_index = {
@@ -221,7 +221,7 @@ def run_daily_brain(channel_id: str) -> dict:
     if not science_pass:
         raise RuntimeError("No topic survived scientific screening.")
 
-    print("\nSTEP 4 — CHIEF EDITOR")
+    print("\nSTEP 6 — WINNER HUNTER FINAL RANKING")
 
     editorial = select_winners(
         science_pass,
@@ -287,7 +287,7 @@ def run_daily_brain(channel_id: str) -> dict:
     if not winner:
         raise RuntimeError("Winner Hunter returned no valid winner.")
 
-    print("\nSTEP 5 — PRODUCTION DIRECTOR (1 batch call)")
+    print("\nSTEP 7 — PRODUCTION DIRECTOR")
 
     brief = build_brief(
         winner,
