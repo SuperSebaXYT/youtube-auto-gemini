@@ -1,0 +1,25 @@
+name: Topic Intelligence Validation
+
+on:
+  push:
+    branches:
+      - topic-intelligence-integration
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Compile Python
+        run: python -m compileall -q src
+      - name: Offline agent checks
+        run: python -m src.agents.test_offline
+      - name: Topic intelligence unit tests
+        run: python -m unittest discover -s tests -p test_topic_intelligence.py -v
+      - name: Full unit tests
+        run: python -m unittest discover -s tests -v
