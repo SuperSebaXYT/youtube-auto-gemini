@@ -201,19 +201,32 @@ RANDOM DISCOVERY CATEGORIES:
         })
     random_added = sum(x["source"] == "random_discovery" for x in queries)
     for category in categories:
-        if random_added >= random_count or len(queries) >= count:
+        if random_added >= random_count:
             break
         query = (
             f"Independently discover a fresh, specific and scientifically "
             f"defensible animal Shorts topic from {category}. Choose a real "
             "species and one surprising factual reveal; do not imitate channel winners."
         )
-        if _norm(query) not in seen:
-            queries.append({
-                "query": query, "source": "random_discovery", "direction": category
-            })
-            seen.add(_norm(query))
-            random_added += 1
+        key = _norm(query)
+        if key in seen:
+            continue
+        if len(queries) >= count:
+            replace_index = next(
+                (
+                    index for index in range(len(queries) - 1, -1, -1)
+                    if queries[index]["source"] != "random_discovery"
+                ),
+                None,
+            )
+            if replace_index is None:
+                break
+            queries.pop(replace_index)
+        queries.append({
+            "query": query, "source": "random_discovery", "direction": category
+        })
+        seen.add(key)
+        random_added += 1
     if len(queries) < 8:
         raise RuntimeError("AI Topic Query Generator returned too few usable prompts.")
     return queries[:count]
