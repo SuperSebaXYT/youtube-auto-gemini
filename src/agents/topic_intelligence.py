@@ -40,6 +40,15 @@ def _used_binomials(used_species):
     return result
 
 
+def _used_common_names(used_species):
+    names = set()
+    for item in used_species:
+        common = re.sub(r"\s*\([^)]*\)\s*$", "", str(item)).strip()
+        if common:
+            names.add(_norm(common))
+    return names
+
+
 def search_directions(config, signals, used_topics, used_species, winner_context, count=20):
     result = run_json_batch(
         "Topic Search",
@@ -344,6 +353,7 @@ ALL-TIME USED SPECIES:
     )
     raw = result.get("topics", []) if isinstance(result, dict) else []
     output, seen_topics, seen_species = [], set(), _used_binomials(used_species)
+    seen_common_names = _used_common_names(used_species)
     for item in raw:
         if not isinstance(item, dict):
             continue
@@ -355,10 +365,16 @@ ALL-TIME USED SPECIES:
         ):
             continue
         topic_key, species_key = _norm(topic), _norm(scientific)
-        if topic_key in seen_topics or species_key in seen_species:
+        common_key = _norm(animal)
+        if (
+            topic_key in seen_topics
+            or species_key in seen_species
+            or common_key in seen_common_names
+        ):
             continue
         seen_topics.add(topic_key)
         seen_species.add(species_key)
+        seen_common_names.add(common_key)
         output.append({
             "topic": topic,
             "animal": animal,
