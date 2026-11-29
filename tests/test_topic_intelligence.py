@@ -1,0 +1,103 @@
+import unittest
+from unittest.mock import patch
+
+from src.agents.topic_intelligence import (
+    generate_actual_topics,
+    generate_queries,
+    topic_search_qa,
+)
+
+
+class TopicIntelligenceTests(unittest.TestCase):
+    def test_query_generator_keeps_random_discovery_share(self):
+        directions = [{"direction": "Unusual animal senses", "viewer_angle": "hidden abilities"}]
+        model_queries = [
+            {"query": f"Direction prompt {index}", "source": "direction"}
+            for index in range(24)
+        ]
+        with patch(
+            "src.agents.topic_intelligence.run_json_batch",
+            return_value={"queries": model_queries},
+        ):
+            queries = generate_queries(directions, count=24, random_count=8)
+
+        self.assertEqual(len(queries), 24)
+        self.assertGreaterEqual(
+            sum(item["source"] == "random_discovery" for item in queries),
+            8,
+        )
+
+    def test_topic_search_qa_requires_and_scores_every_direction(self):
+        directions = [
+            {"direction": "Deep sea adaptations", "category": "ocean", "viewer_angle": "survival"},
+            {"direction": "Bird navigation", "category": "birds", "viewer_angle": "migration"},
+        ]
+        response = {
+            "results": [
+                {"index": 1, "verdict": "PASS", "score": 8, "reason": "strong visual potential"},
+                {"index": 2, "verdict": "PASS", "score": 7, "reason": "clear viewer curiosity"},
+            ]
+        }
+        with patch(
+            "src.agents.topic_intelligence.run_json_batch",
+            return_value=response,
+        ) as mocked:
+            approved = topic_search_qa(directions, "Analytics evidence", [], [])
+
+        self.assertEqual(len(approved), 2)
+        self.assertEqual(mocked.call_count, 1)
+        self.assertIn("Deep sea adaptations", mocked.call_args.args[2])
+        self.assertIn("Bird navigation", mocked.call_args.args[2])
+
+    def test_topic_generation_filters_used_and_repeated_species(self):
+        response = {
+            "topics": [
+                {
+                    "topic": "How wolves coordinate a hunt",
+                    "animal": "Gray wolf",
+                    "scientific_name": "Canis lupus",
+                },
+                {
+                    "topic": "How the archerfish shoots water",
+                    "animal": "Archerfish",
+                    "scientific_name": "Toxotes jaculatrix",
+                    "source": "random_discovery",
+                },
+                {
+                    "topic": "Why archerfish aim above the water",
+                    "animal": "Banded archerfish",
+                    "scientific_name": "Toxotes jaculatrix",
+                },
+                {
+                    "topic": "How a mantis shrimp sees color",
+                    "animal": "Mantis shrimp",
+                    "scientific_name": "Odontodactylus scyllarus",
+                },
+                {
+                    "topic": "How mantis shrimp hunt",
+                    "animal": "Mantis shrimp",
+                    "scientific_name": "Odontodactylus scyllarus",
+                },
+            ]
+        }
+        with patch(
+            "src.agents.topic_intelligence.run_json_batch",
+            return_value=response,
+        ):
+            topics = generate_actual_topics(
+                {"display_name": "Cosmic Curious", "tone": "curious"},
+                [],
+                [],
+                ["Gray wolf (Canis lupus)"],
+                count=30,
+            )
+
+        self.assertEqual(len(topics), 2)
+        self.assertEqual(
+            {item["scientific_name"] for item in topics},
+            {"Toxotes jaculatrix", "Odontodactylus scyllarus"},
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
