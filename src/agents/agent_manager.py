@@ -31,7 +31,7 @@ def load_channel_config(channel_id: str) -> dict:
 def _load_used_species(channel_id: str) -> list[str]:
     path = ROOT / "state" / f"{channel_id}_last_animal.json"
     if not path.exists():
-        return []
+        return ["Archerfish"] if channel_id == "cosmic_curious" else []
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
