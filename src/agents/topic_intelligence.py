@@ -248,8 +248,56 @@ RANDOM DISCOVERY CATEGORIES:
         })
         seen.add(key)
         random_added += 1
-    if len(queries) < 8:
-        raise RuntimeError("AI Topic Query Generator returned too few usable prompts.")
+    required_random = min(random_count, count)
+    required_direction = max(0, count - required_random)
+    direction_added = sum(x["source"] == "direction" for x in queries)
+
+    # Keep both sides of the discovery mix even if the AI labels every
+    # returned prompt as random or direction-based.
+    direction_index = 0
+    while direction_added < required_direction and selected_directions:
+        direction = selected_directions[direction_index % len(selected_directions)]
+        direction_index += 1
+        query = (
+            "Find a concrete, surprising and scientifically defensible animal "
+            f"Shorts topic based specifically on this approved direction: "
+            f"{direction['direction']}. Name a fresh species and a distinct factual reveal."
+        )
+        key = _norm(query)
+        if key in seen:
+            continue
+        if len(queries) >= count:
+            replace_index = next(
+                (
+                    index for index in range(len(queries) - 1, -1, -1)
+                    if queries[index]["source"] == "random_discovery"
+                ),
+                None,
+            )
+            if replace_index is None:
+                break
+            current_random = sum(
+                x["source"] == "random_discovery" for x in queries
+            )
+            if current_random <= required_random:
+                break
+            queries.pop(replace_index)
+        queries.append({
+            "query": query,
+            "source": "direction",
+            "direction": direction["direction"],
+        })
+        seen.add(key)
+        direction_added += 1
+
+    random_added = sum(x["source"] == "random_discovery" for x in queries)
+    direction_added = sum(x["source"] == "direction" for x in queries)
+    if len(queries) < min(8, count) or random_added < required_random or direction_added < required_direction:
+        raise RuntimeError(
+            "AI Topic Query Generator could not produce the required mix "
+            f"of direction and random prompts ({direction_added} direction, "
+            f"{random_added} random)."
+        )
     return queries[:count]
 
 
