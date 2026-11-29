@@ -969,8 +969,10 @@ def generate_script(
     Topic priority:
     1. Explicit forced topic.
     2. One eligible same-day longform recap for a Short.
-    3. Winner Hunter's daily batch of up to 10 Analytics-based topics.
-    4. Other topic sources are retained for non-Cosmic channels only.
+    3. Cosmic Curious: the daily Topic Intelligence report, QA-approved
+       and ranked by Winner Hunter; other channels retain the existing
+       direct Winner Hunter selection.
+    4. Existing non-Cosmic fallback sources.
     """
     config = load_channel_config(channel_id)
 
@@ -992,7 +994,25 @@ def generate_script(
         if topic:
             print(f"Using today's longform topic for recap Short: {topic}")
 
-    if not topic:
+    if not topic and channel_id == "cosmic_curious":
+        try:
+            candidate = get_daily_brain_topic(
+                channel_id, config, is_short
+            )
+            if candidate:
+                animal_match = re.match(r"^\[ANIMAL:\s*(.+?)\]\s*", candidate)
+                if animal_match:
+                    selected_animal = animal_match.group(1).strip()
+                    candidate = re.sub(
+                        r"^\[ANIMAL:\s*.+?\]\s*", "", candidate
+                    ).strip()
+            topic = _fresh_candidate(
+                channel_id, candidate, "Topic Intelligence / Winner Hunter"
+            )
+        except Exception as e:
+            print(f"WARNING: Topic Intelligence selection failed ({e}).")
+
+    if not topic and channel_id != "cosmic_curious":
         try:
             candidate = _generate_winner_inspired_topic(
                 channel_id, config, is_short
@@ -1000,11 +1020,6 @@ def generate_script(
             topic = _fresh_candidate(
                 channel_id, candidate, "Winner Hunter"
             )
-            if channel_id == "cosmic_curious" and topic:
-                animal_match = re.match(r"^\[ANIMAL:\s*(.+?)\]\s*", topic)
-                if animal_match:
-                    selected_animal = animal_match.group(1).strip()
-                    topic = re.sub(r"^\[ANIMAL:\s*.+?\]\s*", "", topic).strip()
         except Exception as e:
             print(f"WARNING: Winner Hunter selection failed ({e}).")
 

@@ -4,6 +4,7 @@ Research layer only. It selects and prepares a winner but does not upload.
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 from datetime import datetime, timezone
@@ -16,9 +17,9 @@ from src.agents.memory import load_memory, load_used_topics, remember, save_dail
 from src.agents.novelty_agent import check_topics
 from src.agents.production_agent import build_brief
 from src.agents.science_agent import fact_check_topics
-from src.agents.topic_agent import find_topics
+from src.agents.topic_intelligence import build_topic_candidates
 from src.trend_scout import _fetch_reddit_trending, _fetch_youtube_trending
-from src.channel_analytics import build_performance_summary
+from src.winner_hunter import build_winner_context
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -46,6 +47,26 @@ def _analytics_token_path(channel_id: str) -> Path:
         return Path(configured_path)
 
     return ROOT / "tokens" / f"{channel_id}_analytics_token.pickle"
+
+
+def _load_used_species(channel_id: str) -> list[str]:
+    path = ROOT / "state" / f"{channel_id}_last_animal.json"
+    if not path.exists():
+        return ["Archerfish"] if channel_id == "cosmic_curious" else []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    history = data.get("recent_animals", [])
+    if not isinstance(history, list):
+        history = []
+    latest = str(data.get("animal", "")).strip()
+    values = [str(x).strip() for x in history if str(x).strip()]
+    if latest and (not values or latest.casefold() != values[-1].casefold()):
+        values.append(latest)
+    return list(dict.fromkeys(values))
 
 
 def collect_signals(channel_id: str, config: dict) -> list[str]:
@@ -85,6 +106,7 @@ def run_daily_brain(channel_id: str) -> dict:
     )
 
     previous = list(dict.fromkeys(previous))
+    used_species = _load_used_species(channel_id)
 
     print("=" * 70)
     print(f"{channel_id.upper()} — AI DAILY BRAIN V1.6")
@@ -95,23 +117,29 @@ def run_daily_brain(channel_id: str) -> dict:
     signals = collect_signals(channel_id, config)
     print(f"Live signal items: {len(signals)}")
 
-    print("\nSTEP 1 — TOPIC HUNTER")
-    candidates = find_topics(
-        channel_id,
-        config,
-        signals,
-        previous,
+    print("\nSTEP 0 — WINNER HUNTER / ANALYTICS CONTEXT")
+    try:
+        performance_context = build_winner_context(channel_id)
+    except Exception as exc:
+        print(f"WARNING: Winner Hunter context unavailable ({exc}).")
+        performance_context = None
+    if not performance_context:
+        print("Winner Hunter: no usable Analytics context; discovery continues without it.")
+
+    print("\nSTEP 1-4 — TOPIC SEARCH, TOPIC SEARCH QA, AI QUERY GENERATION, AI TOPIC GENERATION")
+    candidates, discovery = build_topic_candidates(
+        config=config,
+        signals=signals,
+        used_topics=previous,
+        used_species=used_species,
+        winner_context=performance_context,
         count=30,
     )
 
-    print(f"Generated candidates: {len(candidates)}")
-
-    if not candidates:
-        raise RuntimeError("Topic Hunter returned no usable candidates.")
-
+    print(f"Concrete candidate topics: {len(candidates)}")
     candidate_topics = [x["topic"] for x in candidates]
 
-    print("\nSTEP 2 — NOVELTY GUARDIAN")
+    print("\nSTEP 5A — STANDARD NOVELTY QA (ALL CANDIDATES)")
     novelty_raw = check_topics(
         channel_id,
         candidate_topics,
@@ -121,8 +149,13 @@ def run_daily_brain(channel_id: str) -> dict:
     novelty_by_index = {
         int(x.get("index")) - 1: x
         for x in novelty_raw
-        if str(x.get("index", "")).isdigit()
+        if isinstance(x, dict) and str(x.get("index", "")).isdigit()
     }
+    if len(novelty_by_index) != len(candidates):
+        raise RuntimeError(
+            "Standard Novelty QA did not return a result for every candidate "
+            f"({len(novelty_by_index)}/{len(candidates)})."
+        )
 
     novelty_pass = []
 
@@ -151,20 +184,25 @@ def run_daily_brain(channel_id: str) -> dict:
     if not novelty_pass:
         raise RuntimeError("No topic survived novelty screening.")
 
-    science_input = [x["topic"] for x in novelty_pass[:15]]
+    science_input = [x["topic"] for x in novelty_pass]
 
-    print("\nSTEP 3 — SCIENCE GUARDIAN")
+    print("\nSTEP 5B — STANDARD SCIENCE QA (ALL APPROVED CANDIDATES)")
     science_raw = fact_check_topics(science_input)
 
     science_by_index = {
         int(x.get("index")) - 1: x
         for x in science_raw
-        if str(x.get("index", "")).isdigit()
+        if isinstance(x, dict) and str(x.get("index", "")).isdigit()
     }
+    if len(science_by_index) != len(novelty_pass):
+        raise RuntimeError(
+            "Standard Science QA did not return a result for every novelty-approved topic "
+            f"({len(science_by_index)}/{len(novelty_pass)})."
+        )
 
     science_pass = []
 
-    for i, item in enumerate(novelty_pass[:15]):
+    for i, item in enumerate(novelty_pass):
         review = science_by_index.get(i)
 
         if review and str(review.get("verdict", "")).upper() == "PASS":
@@ -184,34 +222,13 @@ def run_daily_brain(channel_id: str) -> dict:
     if not science_pass:
         raise RuntimeError("No topic survived scientific screening.")
 
-    print("\nSTEP 4 — CHIEF EDITOR")
-
-    token_path = _analytics_token_path(channel_id)
-    client_secret_path = ROOT / "client_secret.json"
-
-    print(f"Analytics token path: {token_path}")
-
-    performance_summary = None
-
-    try:
-        performance_summary = build_performance_summary(
-            channel_id,
-            str(token_path),
-            str(client_secret_path)
-            if client_secret_path.exists()
-            else None,
-        )
-    except Exception as e:
-        print(
-            f"WARNING: performance summary unavailable ({e}); "
-            f"ranking without it."
-        )
+    print("\nSTEP 6 — WINNER HUNTER FINAL RANKING")
 
     editorial = select_winners(
         science_pass,
         config,
         count=9,
-        performance_summary=performance_summary,
+        performance_summary=performance_context,
     )
 
     winners = (
@@ -226,19 +243,52 @@ def run_daily_brain(channel_id: str) -> dict:
         else None
     )
 
+    candidates_by_topic = {
+        " ".join(str(item["topic"]).casefold().split()): item
+        for item in science_pass
+    }
+    enriched_winners = []
+    for item in winners:
+        if not isinstance(item, dict) or not item.get("topic"):
+            continue
+        enriched = dict(item)
+        source = candidates_by_topic.get(
+            " ".join(str(item["topic"]).casefold().split())
+        )
+        if source is None:
+            print(
+                "Winner Hunter returned a topic that does not exactly match "
+                f"an approved candidate; rejecting it: {item['topic']}"
+            )
+            continue
+        enriched["animal"] = source.get("animal", "")
+        enriched["scientific_name"] = source.get("scientific_name", "")
+        enriched["source"] = source.get("source", "direction")
+        enriched_winners.append(enriched)
+    winners = enriched_winners
+    if not winners:
+        raise RuntimeError(
+            "Winner Hunter returned no topic that exactly matches an "
+            "approved, species-verified candidate."
+        )
+
     winner_data = next(
-        (x for x in winners if x.get("topic") == winner),
+        (
+            x for x in winners
+            if " ".join(str(x.get("topic", "")).casefold().split())
+            == " ".join(str(winner or "").casefold().split())
+        ),
         None,
     )
 
-    if winner_data is None and winners:
+    if winner_data is None:
         winner_data = winners[0]
         winner = winner_data.get("topic")
 
     if not winner:
-        raise RuntimeError("Chief Editor returned no winner.")
+        raise RuntimeError("Winner Hunter returned no valid winner.")
 
-    print("\nSTEP 5 — PRODUCTION DIRECTOR (1 batch call)")
+    print("\nSTEP 7 — PRODUCTION DIRECTOR")
 
     brief = build_brief(
         winner,
@@ -250,8 +300,10 @@ def run_daily_brain(channel_id: str) -> dict:
 
     report = {
         "channel_id": channel_id,
+        "topic_intelligence_version": 1,
         "generated_at": generated_at,
         "signal_count": len(signals),
+        "topic_search": discovery,
         "candidate_count": len(candidates),
         "novelty_pass_count": len(novelty_pass),
         "science_pass_count": len(science_pass),
@@ -277,6 +329,8 @@ def run_daily_brain(channel_id: str) -> dict:
         "topics",
         {
             "topic": winner,
+            "animal": (winner_data or {}).get("animal", ""),
+            "scientific_name": (winner_data or {}).get("scientific_name", ""),
             "status": "brain_winner",
             "score": (winner_data or {}).get("score"),
             "date": generated_at,
@@ -287,8 +341,12 @@ def run_daily_brain(channel_id: str) -> dict:
         channel_id,
         "agent_notes",
         {
-            "type": "daily_brain",
+            "type": "topic_intelligence",
             "signal_count": len(signals),
+            **{key: discovery.get(key) for key in (
+                "direction_count", "approved_direction_count", "query_count",
+                "random_query_count", "candidate_count", "random_candidate_count",
+            )},
             "candidate_count": len(candidates),
             "novelty_pass_count": len(novelty_pass),
             "science_pass_count": len(science_pass),
@@ -298,7 +356,7 @@ def run_daily_brain(channel_id: str) -> dict:
     )
 
     print("\n" + "=" * 70)
-    print("TOP ANIMALS & WILDLIFE OPPORTUNITIES")
+    print("WINNER HUNTER — RANKED TOPICS")
     print("=" * 70)
 
     for w in winners:
@@ -314,7 +372,7 @@ def run_daily_brain(channel_id: str) -> dict:
     print("\n" + "=" * 70)
     print(f"WINNER: {winner}")
     print(f"BRAIN REPORT SAVED: {report_path}")
-    print("AI DAILY BRAIN COMPLETE — 5 FreeInference batch calls maximum")
+    print("TOPIC INTELLIGENCE COMPLETE — 8 AI batch calls maximum.")
     print("=" * 70)
 
     return report

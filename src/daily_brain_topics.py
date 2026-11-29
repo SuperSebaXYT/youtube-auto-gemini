@@ -6,14 +6,15 @@ Runs the AI Daily Brain at most once per UTC day per channel and
 distributes its ranked winner list across that day's video slots.
 
 Long-form gets winner #1.
-Each Short gets the next unused ranked winner in order.
+Cosmic Curious Shorts use the full ranking starting at #1 because that
+channel is Shorts-only. Other channels retain the older #2-first policy.
 
 Topics are not reused by this module during the same UTC day.
 Channel-wide duplicate prevention remains the responsibility of
 generate_script.py.
 
-Fails safe at every step. Any failure returns None so generate_script.py
-can fall back to Trend Scout / static topic selection.
+Fails safe at every step. Any failure returns None; the caller decides
+whether a fallback source is allowed for that channel.
 """
 
 import json
@@ -47,7 +48,12 @@ def _load_todays_report(channel_id: str) -> dict:
 
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
+        if not isinstance(data, dict):
+            return {}
+        if channel_id == "cosmic_curious" and data.get("topic_intelligence_version") != 1:
+            print("Daily Brain: stale report format detected; rebuilding Topic Intelligence.")
+            return {}
+        return data
     except (json.JSONDecodeError, OSError):
         return {}
 
@@ -60,7 +66,11 @@ def _run_daily_brain_once(channel_id: str) -> dict:
     return result if isinstance(result, dict) else {}
 
 
-def _load_progress(progress_path: Path, day: str) -> dict:
+def _load_progress(
+    progress_path: Path,
+    day: str,
+    topic_intelligence_version: int | None = None,
+) -> dict:
     """Load today's progress, resetting stale or malformed state."""
     try:
         progress = (
@@ -71,13 +81,23 @@ def _load_progress(progress_path: Path, day: str) -> dict:
     except (json.JSONDecodeError, OSError):
         progress = {}
 
-    if not isinstance(progress, dict) or progress.get("date") != day:
-        return {
+    if (
+        not isinstance(progress, dict)
+        or progress.get("date") != day
+        or (
+            topic_intelligence_version is not None
+            and progress.get("topic_intelligence_version") != topic_intelligence_version
+        )
+    ):
+        result = {
             "date": day,
             "long_form_used": False,
             "shorts_used": 0,
             "used_topics": [],
         }
+        if topic_intelligence_version is not None:
+            result["topic_intelligence_version"] = topic_intelligence_version
+        return result
 
     # Migrate progress files created by older versions.
     progress.setdefault("long_form_used", False)
@@ -111,8 +131,9 @@ def get_daily_brain_topic(
     Return one unused topic from today's ranked Daily Brain winners.
 
     Long-form uses winner #1.
-    Shorts use winners #2, #3, #4, etc., skipping already-used winners.
-    If only one winner exists, it can be used once, not repeatedly.
+    Cosmic Curious Shorts use winners #1, #2, #3, etc. because the channel
+    publishes Shorts only. Other channels retain the older #2-first policy.
+    Each winner can be used once per UTC day.
 
     Returns None on failure, exhaustion, or when Daily Brain is disabled.
     """
@@ -132,7 +153,7 @@ def get_daily_brain_topic(
         except Exception as e:
             print(
                 f"WARNING: Daily Brain run failed ({e}); "
-                "falling back to Trend Scout / static topics."
+                "no ranked topic is available from this report."
             )
             return None
 
@@ -156,7 +177,11 @@ def get_daily_brain_topic(
     day = _today_utc()
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     progress_path = _brain_state_path(channel_id)
-    progress = _load_progress(progress_path, day)
+    progress = _load_progress(
+        progress_path,
+        day,
+        topic_intelligence_version=1 if channel_id == "cosmic_curious" else None,
+    )
 
     used_topics = {
         _normalize_topic(topic)
@@ -173,7 +198,10 @@ def get_daily_brain_topic(
     else:
         # Preserve the ranking policy: Shorts start at winner #2.
         # If there is only one winner, it is eligible once.
-        start_index = 1 if len(winners) > 1 else 0
+        # Cosmic Curious publishes Shorts only, so it must consume the
+        # highest-ranked Winner Hunter result rather than skipping #1
+        # as the older long-form + Shorts distribution policy did.
+        start_index = 0 if channel_id == "cosmic_curious" else (1 if len(winners) > 1 else 0)
         candidates = winners[start_index:]
 
     selected_topic = None
@@ -222,5 +250,18 @@ def get_daily_brain_topic(
             "skipping this topic to avoid an untracked repeat."
         )
         return None
+
+    if channel_id == "cosmic_curious":
+        selected_record = next(
+            (
+                winner for winner in candidates
+                if _normalize_topic(winner.get("topic", "")) == _normalize_topic(selected_topic)
+            ),
+            {},
+        )
+        animal = str(selected_record.get("animal", "")).strip()
+        scientific_name = str(selected_record.get("scientific_name", "")).strip()
+        if animal and scientific_name:
+            return f"[ANIMAL: {animal} ({scientific_name})] {selected_topic}"
 
     return selected_topic

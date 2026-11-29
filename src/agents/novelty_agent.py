@@ -43,22 +43,15 @@ TWO SEPARATE DEDUP CHECKS -- DO BOTH:
    rest, with similar_previous_topic noting it duplicates another
    candidate in this same batch (not a previous-days topic).
 
-Real near-duplicates from this channel that slipped through because
-they were checked against previous_topics but never against each other
-in the same batch (same idea, different wording -- reject the weaker
-one of each pair):
-- "What happens 60 seconds before an asteroid strike" vs "What happens
-  1 minute before an asteroid hits Earth" (identical timeframe, reworded)
-- "What if Earth spins twice as fast" vs "What if Earth spun twice as
-  fast" (identical concept, tense changed)
-- "Why neutron stars have nuclear pasta inside" vs "Why neutron stars
-  form nuclear pasta" (identical phenomenon, verb changed)
-- "How galactic magnetic fields align cosmic dust grains" appearing
-  twice with nearly identical framing
+For animal topics, compare the actual species, behavior, adaptation,
+mechanism and viewer payoff. Two topics about the same species are not
+automatically duplicates if they explain genuinely different facts, but
+the channel's all-time species rotation is enforced separately by the
+topic generator. Reject reworded versions of the same animal fact.
 
-Reject the same idea even if the wording, tense, specific numbers, or
-framing changes. Related subjects are OK only when the scientific
-question and viewer payoff are genuinely different -- not just reworded.
+Reject the same idea even if wording, tense, numbers or framing change.
+Related subjects are acceptable only when the factual question and
+viewer payoff are genuinely different.
 
 PREVIOUS TOPICS (from earlier days):
 {previous}

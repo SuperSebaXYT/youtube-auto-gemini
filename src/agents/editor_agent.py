@@ -38,8 +38,8 @@ resembling what has underperformed):
 """
 
     return run_json_batch(
-        "Chief Editor",
-        "Choose the strongest animal and wildlife video opportunities while protecting long-term channel quality.",
+        "Winner Hunter",
+        "Rank all QA-approved animal and wildlife topics using real channel Analytics, retention, engagement and proven performance patterns. Select the strongest topics while preserving some discovery diversity.",
         f"""
 Rank the candidates and choose the top {count}.
 
@@ -67,6 +67,9 @@ Use these weighted dimensions:
 {performance_block}
 
 SCORING RULES:
+- Copy every selected "topic" EXACTLY from the supplied candidates. Do not
+  rewrite, shorten, paraphrase or combine candidate topic text. Exact topic
+  matching preserves species identity and duplicate protection.
 - "score" must be an integer from 1 to 100.
 - Scores MUST reflect genuine relative differences between candidates.
 - Do NOT assign identical or near-identical scores to every candidate.
