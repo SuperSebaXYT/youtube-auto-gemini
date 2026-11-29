@@ -47,7 +47,12 @@ def _load_todays_report(channel_id: str) -> dict:
 
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
+        if not isinstance(data, dict):
+            return {}
+        if channel_id == "cosmic_curious" and data.get("topic_intelligence_version") != 1:
+            print("Daily Brain: stale report format detected; rebuilding Topic Intelligence.")
+            return {}
+        return data
     except (json.JSONDecodeError, OSError):
         return {}
 
