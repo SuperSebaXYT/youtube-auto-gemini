@@ -15,7 +15,7 @@ jobs:
           python-version: "3.11"
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Check whitespace errors\n        run: git diff --check\n      - name: Compile Python
+      - name: Confirm checked commit\n        run: git rev-parse HEAD\n      - name: Check whitespace errors\n        run: git diff --check\n      - name: Compile Python
         run: python -m compileall -q src
       - name: Offline agent checks
         run: python -m src.agents.test_offline
