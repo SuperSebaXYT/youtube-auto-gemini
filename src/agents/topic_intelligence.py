@@ -273,10 +273,13 @@ Return ONLY:
 "curiosity":8,"novelty":8,"visual":8,"science_confidence":9,
 "reason":"...","source":"random_discovery"}}]}}
 
-Every topic must be about a real species and a defensible fact. Never reuse
-any species below or repeat a species in this batch. Scientific name must
-be a real binomial. Do not invent abilities, measurements, studies or
-discoveries. No astronomy, space or unrelated science. Avoid used topics.
+Every topic must be about a real species and a defensible fact. The
+topic text itself must name the animal/species clearly; never use vague
+phrasing such as "this animal" without naming it. Never reuse any species
+below or repeat a species in this batch. Scientific name must be a real
+binomial and must match the common name. Do not invent abilities,
+measurements, studies or discoveries. No astronomy, space or unrelated
+science. Avoid used topics.
 
 CHANNEL: {config.get('display_name', 'Cosmic Curious')}
 TONE: {config.get('tone', 'curious and surprising')}
