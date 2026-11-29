@@ -208,6 +208,11 @@ def run_daily_brain(channel_id: str) -> dict:
         enriched["source"] = source.get("source", "direction")
         enriched_winners.append(enriched)
     winners = enriched_winners
+    if not winners:
+        raise RuntimeError(
+            "Winner Hunter returned no topic that exactly matches an "
+            "approved, species-verified candidate."
+        )
 
     winner_data = next(
         (item for item in winners if _topic_key(item.get("topic")) == _topic_key(winner)),
