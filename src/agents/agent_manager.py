@@ -220,6 +220,7 @@ def run_daily_brain(channel_id: str) -> dict:
 
     report = {
         "channel_id": channel_id,
+        "topic_intelligence_version": 1,
         "generated_at": generated_at,
         "signal_count": len(signals),
         "topic_search": discovery,
