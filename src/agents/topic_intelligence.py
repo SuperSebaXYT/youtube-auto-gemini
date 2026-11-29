@@ -199,6 +199,7 @@ RANDOM DISCOVERY CATEGORIES:
             "source": source,
             "direction": _clean(item.get("direction"), 180),
         })
+    queries = queries[:count]
     random_added = sum(x["source"] == "random_discovery" for x in queries)
     for category in categories:
         if random_added >= random_count:
