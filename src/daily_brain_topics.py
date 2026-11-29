@@ -153,7 +153,7 @@ def get_daily_brain_topic(
         except Exception as e:
             print(
                 f"WARNING: Daily Brain run failed ({e}); "
-                "falling back to Trend Scout / static topics."
+                "no ranked topic is available from this report."
             )
             return None
 
