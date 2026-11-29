@@ -261,7 +261,8 @@ RANDOM DISCOVERY CATEGORIES:
         query = (
             "Find a concrete, surprising and scientifically defensible animal "
             f"Shorts topic based specifically on this approved direction: "
-            f"{direction['direction']}. Name a fresh species and a distinct factual reveal."
+            f"{direction['direction']}. Create distinct angle variation "
+            f"{direction_index}; name a fresh species and a new factual reveal."
         )
         key = _norm(query)
         if key in seen:
