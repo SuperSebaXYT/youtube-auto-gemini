@@ -33,6 +33,10 @@ def _used_binomials(used_species):
             result.add(_norm(match.group(1)))
         elif re.fullmatch(r"[A-Z][a-z-]+\s+[a-z][a-z-]+", str(item).strip()):
             result.add(_norm(item))
+        elif _norm(item) in {
+            "archerfish", "bandedarcherfish", "spottedarcherfish", "tigerarcherfish"
+        }:
+            result.add("toxotesjaculatrix")
     return result
 
 
