@@ -309,24 +309,38 @@ def main():
 
             if ENABLE_SHORTS:
 
-                for time_str in config.get(
-                    "shorts_upload_times_utc",
-                    [],
-                ):
+                # Select only the most recent configured slot whose time
+                # has arrived. Never fall back to an older slot if this one
+                # was already published, completed, or is not retry-eligible.
+                due_short_times = [
+                    time_str
+                    for time_str in config.get(
+                        "shorts_upload_times_utc",
+                        [],
+                    )
+                    if _time_to_minutes(time_str) <= now_minutes
+                ]
 
-                    slot_id = f"short:{time_str}"
+                if due_short_times:
+                    latest_short_time = max(
+                        due_short_times,
+                        key=_time_to_minutes,
+                    )
+                    latest_short_slot_id = f"short:{latest_short_time}"
 
                     if (
-                        slot_id not in done_slots
-                        and _time_to_minutes(
-                            time_str
-                        ) <= now_minutes
+                        latest_short_slot_id not in done_slots
+                        and _slot_attempt_allowed(
+                            state,
+                            latest_short_slot_id,
+                            now,
+                        )
                     ):
                         jobs_due.append(
                             (
-                                slot_id,
+                                latest_short_slot_id,
                                 True,
-                                time_str,
+                                latest_short_time,
                             )
                         )
 
@@ -365,9 +379,11 @@ def main():
                             )
                         )
 
+            # Shorts are already restricted to the single latest due slot.
+            # Keep the attempt check for any future long-form jobs.
             jobs_due = [
                 job for job in jobs_due
-                if _slot_attempt_allowed(state, job[0], now)
+                if job[1] or _slot_attempt_allowed(state, job[0], now)
             ]
 
             # =================================================
@@ -375,14 +391,6 @@ def main():
             # =================================================
 
             if jobs_due:
-
-                # Sort by scheduled time and select only
-                # the earliest overdue job.
-                jobs_due.sort(
-                    key=lambda job: _time_to_minutes(
-                        job[2]
-                    )
-                )
 
                 slot_id, is_short, scheduled_time = jobs_due[0]
 
