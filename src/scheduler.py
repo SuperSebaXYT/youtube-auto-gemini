@@ -36,8 +36,6 @@ ENABLE_SHORTS = True
 
 ENABLE_LONGFORM = False
 
-MAX_SLOT_ATTEMPTS_PER_DAY = 2
-SLOT_RETRY_COOLDOWN = timedelta(minutes=15)
 
 
 def _time_to_minutes(time_str: str) -> int:
@@ -72,49 +70,6 @@ def _load_schedule_state(channel_id: str, today: str) -> dict:
         "date": today,
         "done_slots": [],
     }
-
-
-def _slot_attempt_allowed(state: dict, slot_id: str, now: datetime) -> bool:
-    attempts = state.get("slot_attempts", {}).get(slot_id, {})
-    count = int(attempts.get("count", 0)) if isinstance(attempts, dict) else 0
-    if count >= MAX_SLOT_ATTEMPTS_PER_DAY:
-        print(
-            f"Skipping {slot_id}: maximum daily attempt count "
-            f"({MAX_SLOT_ATTEMPTS_PER_DAY}) reached."
-        )
-        return False
-
-    last_attempt = attempts.get("last_attempt_utc") if isinstance(attempts, dict) else None
-    if last_attempt:
-        try:
-            last_at = datetime.fromisoformat(last_attempt)
-            if last_at.tzinfo is None:
-                last_at = last_at.replace(tzinfo=timezone.utc)
-            if now - last_at < SLOT_RETRY_COOLDOWN:
-                retry_at = last_at + SLOT_RETRY_COOLDOWN
-                print(
-                    f"Skipping {slot_id}: retry cooldown active until "
-                    f"{retry_at.strftime('%H:%M')} UTC."
-                )
-                return False
-        except (TypeError, ValueError):
-            pass
-    return True
-
-
-def _record_slot_attempt(channel_id: str, state: dict, slot_id: str, now: datetime) -> str:
-    attempts = state.setdefault("slot_attempts", {})
-    entry = attempts.setdefault(slot_id, {"count": 0})
-    previous_count = int(entry.get("count", 0))
-    if not entry.get("first_attempt_utc"):
-        entry["first_attempt_utc"] = (
-            entry.get("last_attempt_utc") if previous_count else now.isoformat()
-        )
-    entry["count"] = previous_count + 1
-    entry["last_attempt_utc"] = now.isoformat()
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    _state_path(channel_id).write_text(json.dumps(state, indent=2))
-    return entry["first_attempt_utc"]
 
 
 def _mark_slot_done(
@@ -292,17 +247,6 @@ def main():
                 today,
             )
 
-            # HARD HOURLY LOCK:
-            # Even if the external trigger starts this workflow repeatedly,
-            # this channel can complete at most one upload per UTC hour.
-            current_hour_utc = now.strftime("%Y-%m-%dT%H")
-            if state.get("last_successful_upload_hour_utc") == current_hour_utc:
-                print(
-                    f"Hourly upload limit reached for {channel_id} "
-                    f"({current_hour_utc} UTC). Skipping."
-                )
-                continue
-
             done_slots = set(
                 state["done_slots"]
             )
@@ -315,9 +259,7 @@ def main():
 
             if ENABLE_SHORTS:
 
-                # Select only the most recent configured slot whose time
-                # has arrived. Never fall back to an older slot if this one
-                # was already published, completed, or is not retry-eligible.
+                # Select the most recent configured slot whose time has arrived.
                 due_short_times = [
                     time_str
                     for time_str in config.get(
@@ -334,21 +276,15 @@ def main():
                     )
                     latest_short_slot_id = f"short:{latest_short_time}"
 
-                    if (
-                        latest_short_slot_id not in done_slots
-                        and _slot_attempt_allowed(
-                            state,
+                    # Always run main.py for this due slot. It checks YouTube
+                    # first; if no upload exists, the failed slot is retried.
+                    jobs_due.append(
+                        (
                             latest_short_slot_id,
-                            now,
+                            True,
+                            latest_short_time,
                         )
-                    ):
-                        jobs_due.append(
-                            (
-                                latest_short_slot_id,
-                                True,
-                                latest_short_time,
-                            )
-                        )
+                    )
 
             # =================================================
             # LONG-FORM
@@ -384,13 +320,6 @@ def main():
                                 upload_time,
                             )
                         )
-
-            # Shorts are already restricted to the single latest due slot.
-            # Keep the attempt check for any future long-form jobs.
-            jobs_due = [
-                job for job in jobs_due
-                if job[1] or _slot_attempt_allowed(state, job[0], now)
-            ]
 
             # =================================================
             # RUN ONLY ONE DUE JOB
@@ -433,17 +362,6 @@ def main():
                     today,
                     "--scheduled-slot",
                     scheduled_time,
-                ])
-
-                first_attempt_utc = _record_slot_attempt(
-                    channel_id,
-                    state,
-                    slot_id,
-                    now,
-                )
-                cmd.extend([
-                    "--scheduled-first-attempt",
-                    first_attempt_utc,
                 ])
 
                 result = subprocess.run(
