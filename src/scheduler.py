@@ -37,7 +37,7 @@ ENABLE_SHORTS = True
 ENABLE_LONGFORM = False
 
 MAX_SLOT_ATTEMPTS_PER_DAY = 2
-SLOT_RETRY_COOLDOWN = timedelta(hours=1)
+SLOT_RETRY_COOLDOWN = timedelta(minutes=15)
 
 
 def _time_to_minutes(time_str: str) -> int:
@@ -102,13 +102,19 @@ def _slot_attempt_allowed(state: dict, slot_id: str, now: datetime) -> bool:
     return True
 
 
-def _record_slot_attempt(channel_id: str, state: dict, slot_id: str, now: datetime) -> None:
+def _record_slot_attempt(channel_id: str, state: dict, slot_id: str, now: datetime) -> str:
     attempts = state.setdefault("slot_attempts", {})
     entry = attempts.setdefault(slot_id, {"count": 0})
-    entry["count"] = int(entry.get("count", 0)) + 1
+    previous_count = int(entry.get("count", 0))
+    if not entry.get("first_attempt_utc"):
+        entry["first_attempt_utc"] = (
+            entry.get("last_attempt_utc") if previous_count else now.isoformat()
+        )
+    entry["count"] = previous_count + 1
     entry["last_attempt_utc"] = now.isoformat()
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     _state_path(channel_id).write_text(json.dumps(state, indent=2))
+    return entry["first_attempt_utc"]
 
 
 def _mark_slot_done(
@@ -429,12 +435,16 @@ def main():
                     scheduled_time,
                 ])
 
-                _record_slot_attempt(
+                first_attempt_utc = _record_slot_attempt(
                     channel_id,
                     state,
                     slot_id,
                     now,
                 )
+                cmd.extend([
+                    "--scheduled-first-attempt",
+                    first_attempt_utc,
+                ])
 
                 result = subprocess.run(
                     cmd
