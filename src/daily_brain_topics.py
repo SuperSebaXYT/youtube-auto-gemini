@@ -2,8 +2,8 @@
 """
 daily_brain_topics.py
 
-Runs the AI Daily Brain at most once per UTC day per channel and
-distributes its ranked winner list across that day's video slots.
+Runs a fresh AI topic-selection cycle for every Cosmic Curious video.
+Other channels retain the once-per-day report cache and ranked distribution.
 
 Long-form gets winner #1.
 Cosmic Curious Shorts use the full ranking starting at #1 because that
@@ -141,21 +141,36 @@ def get_daily_brain_topic(
     if not config.get("use_daily_brain"):
         return None
 
-    report = _load_todays_report(channel_id)
-
-    if not report:
+    # Cosmic Curious must use fresh channel Analytics for every video,
+    # not a cached batch that can run out during the day's upload slots.
+    if channel_id == "cosmic_curious":
         try:
             print(
-                "Daily Brain: no report cached for today yet -- "
-                "running now."
+                "Daily Brain: refreshing Winner Hunter Analytics and "
+                "generating a new topic batch for this video."
             )
             report = _run_daily_brain_once(channel_id)
         except Exception as e:
             print(
-                f"WARNING: Daily Brain run failed ({e}); "
-                "no ranked topic is available from this report."
+                f"WARNING: Fresh Analytics-based topic generation failed ({e})."
             )
             return None
+    else:
+        report = _load_todays_report(channel_id)
+
+        if not report:
+            try:
+                print(
+                    "Daily Brain: no report cached for today yet -- "
+                    "running now."
+                )
+                report = _run_daily_brain_once(channel_id)
+            except Exception as e:
+                print(
+                    f"WARNING: Daily Brain run failed ({e}); "
+                    "no ranked topic is available from this report."
+                )
+                return None
 
     winners = report.get("winners") or []
 
