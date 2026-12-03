@@ -48,6 +48,7 @@ def _scheduled_slot_already_published(
     channel_id: str,
     scheduled_date: str,
     scheduled_time: str,
+    first_attempt_utc: str,
 ) -> bool:
     """Return whether a public YouTube upload already exists in this UTC slot."""
     token_path = os.environ.get("YOUTUBE_READONLY_TOKEN_PATH", "").strip()
@@ -67,7 +68,25 @@ def _scheduled_slot_already_published(
             f"Invalid scheduled slot: {scheduled_date} {scheduled_time} UTC"
         ) from exc
 
-    slot_end = slot_start + timedelta(hours=1)
+    try:
+        first_attempt = datetime.fromisoformat(
+            str(first_attempt_utc).replace("Z", "+00:00")
+        )
+        if first_attempt.tzinfo is None:
+            first_attempt = first_attempt.replace(tzinfo=timezone.utc)
+        first_attempt = first_attempt.astimezone(timezone.utc)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Invalid scheduled first-attempt timestamp: {first_attempt_utc}"
+        ) from exc
+
+    # Ignore uploads that were already present before this slot's first
+    # attempt. They cannot prove that this retry sequence uploaded a video.
+    slot_start = max(slot_start, first_attempt)
+    slot_end = datetime.strptime(
+        f"{scheduled_date} {scheduled_time}",
+        "%Y-%m-%d %H:%M",
+    ).replace(tzinfo=timezone.utc) + timedelta(hours=1)
 
     from src.agents.youtube_channel_videos import fetch_channel_videos
 
@@ -228,6 +247,7 @@ def _run_once(
     run_mode: str = "manual",
     scheduled_date: str | None = None,
     scheduled_time: str | None = None,
+    scheduled_first_attempt: str | None = None,
 ) -> None:
 
     config = load_channel_config(channel_id)
@@ -237,14 +257,16 @@ def _run_once(
             raise RuntimeError(
                 "Scheduled duplicate protection currently supports Shorts only."
             )
-        if not scheduled_date or not scheduled_time:
+        if not scheduled_date or not scheduled_time or not scheduled_first_attempt:
             raise RuntimeError(
-                "Scheduled mode requires both --scheduled-date and --scheduled-slot."
+                "Scheduled mode requires --scheduled-date, --scheduled-slot, "
+                "and --scheduled-first-attempt."
             )
         if _scheduled_slot_already_published(
             channel_id,
             scheduled_date,
             scheduled_time,
+            scheduled_first_attempt,
         ):
             print("SUCCESS: scheduled slot is already published; no work required.")
             return
@@ -745,6 +767,7 @@ def run(
     run_mode: str = "manual",
     scheduled_date: str | None = None,
     scheduled_time: str | None = None,
+    scheduled_first_attempt: str | None = None,
 ) -> None:
     """
     Restart the complete video-generation attempt when the final
@@ -761,6 +784,7 @@ def run(
                 run_mode,
                 scheduled_date,
                 scheduled_time,
+                scheduled_first_attempt,
             )
         except VisualSourcingFailedError as exc:
             if attempt >= MAX_FULL_PIPELINE_ATTEMPTS:
@@ -834,6 +858,11 @@ if __name__ == "__main__":
     )
 
     parser.add_argument(
+        "--scheduled-first-attempt",
+        help="UTC timestamp when the first attempt for this slot began.",
+    )
+
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help=(
@@ -854,6 +883,7 @@ if __name__ == "__main__":
             "scheduled" if args.scheduled else "manual",
             args.scheduled_date,
             args.scheduled_slot,
+            args.scheduled_first_attempt,
         )
 
     except Exception:
