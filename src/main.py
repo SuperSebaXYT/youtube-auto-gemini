@@ -748,7 +748,6 @@ def run(
     run_mode: str = "manual",
     scheduled_date: str | None = None,
     scheduled_time: str | None = None,
-    scheduled_first_attempt: str | None = None,
 ) -> None:
     """
     Restart the complete video-generation attempt when the final
