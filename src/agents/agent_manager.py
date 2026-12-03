@@ -124,6 +124,12 @@ def run_daily_brain(channel_id: str) -> dict:
         print(f"WARNING: Winner Hunter context unavailable ({exc}).")
         performance_context = None
     if not performance_context:
+        if channel_id == "cosmic_curious":
+            raise RuntimeError(
+                "Winner Hunter could not retrieve usable YouTube Analytics "
+                "data. Cosmic Curious will not generate a topic without "
+                "fresh Analytics context."
+            )
         print("Winner Hunter: no usable Analytics context; discovery continues without it.")
 
     print("\nSTEP 1-4 — TOPIC SEARCH, TOPIC SEARCH QA, AI QUERY GENERATION, AI TOPIC GENERATION")
