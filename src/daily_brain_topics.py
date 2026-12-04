@@ -122,6 +122,55 @@ def _normalize_topic(topic: str) -> str:
     return " ".join(str(topic).casefold().split())
 
 
+def _load_channel_topic_history(channel_id: str) -> list[str]:
+    """Load the same all-time topic history used by the final production guard."""
+    topics: list[str] = []
+
+    used_path = STATE_DIR / f"{channel_id}_used_topics.json"
+    try:
+        data = json.loads(used_path.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            topics.extend(str(item).strip() for item in data if str(item).strip())
+    except (OSError, json.JSONDecodeError):
+        pass
+
+    # Brain memory is also authoritative: a winner can be saved before script
+    # generation succeeds, so it may not yet appear in used_topics.json.
+    memory_path = STATE_DIR / f"{channel_id}_agent_memory.json"
+    try:
+        memory = json.loads(memory_path.read_text(encoding="utf-8"))
+        records = memory.get("topics", []) if isinstance(memory, dict) else []
+        if isinstance(records, list):
+            topics.extend(
+                str(item.get("topic", "")).strip()
+                for item in records
+                if isinstance(item, dict) and str(item.get("topic", "")).strip()
+            )
+    except (OSError, json.JSONDecodeError):
+        pass
+
+    return list(dict.fromkeys(topics))
+
+
+def _is_duplicate_topic(topic: str, previous_topics: list[str]) -> bool:
+    """Match generate_script.py's exact/near-duplicate production threshold."""
+    from difflib import SequenceMatcher
+
+    normalized = _normalize_topic(topic)
+    if not normalized:
+        return True
+
+    for old_topic in previous_topics:
+        old_normalized = _normalize_topic(old_topic)
+        if not old_normalized:
+            continue
+        if normalized == old_normalized:
+            return True
+        if SequenceMatcher(None, normalized, old_normalized).ratio() >= 0.94:
+            return True
+    return False
+
+
 def get_daily_brain_topic(
     channel_id: str,
     config: dict,
@@ -198,11 +247,19 @@ def get_daily_brain_topic(
         topic_intelligence_version=1 if channel_id == "cosmic_curious" else None,
     )
 
+    # Exclude topics consumed today AND topics already used/saved anywhere
+    # in the channel's persistent history. This makes the first check agree
+    # with generate_script.py's independent final duplicate guard.
+    channel_history = _load_channel_topic_history(channel_id)
     used_topics = {
         _normalize_topic(topic)
         for topic in progress["used_topics"]
         if isinstance(topic, str) and topic.strip()
     }
+    all_exclusions = list(dict.fromkeys([
+        *channel_history,
+        *progress["used_topics"],
+    ]))
 
     if not is_short:
         # Long-form is assigned the top-ranked winner only.
@@ -226,6 +283,16 @@ def get_daily_brain_topic(
         normalized = _normalize_topic(topic)
 
         if normalized in used_topics:
+            print(
+                "Daily Brain: skipping a topic already consumed in today's "
+                f"ranked queue: {topic}"
+            )
+            continue
+        if _is_duplicate_topic(topic, all_exclusions):
+            print(
+                "Daily Brain: skipping a topic already present in channel "
+                f"history; trying the next Winner Hunter rank: {topic}"
+            )
             continue
 
         selected_topic = topic
@@ -233,8 +300,8 @@ def get_daily_brain_topic(
 
     if not selected_topic:
         print(
-            "Daily Brain: no unused ranked winners remain for this "
-            "video slot; falling back to another topic source."
+            "Daily Brain: no unique ranked winners remain for this "
+            "video slot after checking the complete channel history."
         )
         return None
 
