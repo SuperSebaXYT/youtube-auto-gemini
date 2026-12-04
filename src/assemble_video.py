@@ -997,9 +997,21 @@ def _normalize_clip(
     cmd = [
         "ffmpeg",
         "-y",
+    ]
+
+    # A source clip may be shorter than its allocated visual segment.
+    # Loop it before applying the output duration so every normalized
+    # segment reaches its target length instead of silently ending early.
+    if duration is not None:
+        cmd.extend([
+            "-stream_loop",
+            "-1",
+        ])
+
+    cmd.extend([
         "-i",
         input_path,
-    ]
+    ])
 
     if duration is not None:
 
