@@ -392,7 +392,7 @@ def _verify_clip_batch_matches_shot(
                 "the requested action, framing, or visual. Reject a clip that shows the "
                 "right animal but is clearly unsuitable for that shot. Do not require an "
                 "exact rare behavior when a close, natural visual match is usable.\\n"
-                + "\\n".join(shot_rules)
+                + "\n".join(shot_rules)
             )
         else:
             fit_instruction = (
@@ -916,6 +916,15 @@ def fetch_clips_for_shots(
             rejected_pool,
             needed=len(missing_slots),
         )
+        if not chosen_indices:
+            # Keep the footage stage alive when the ranking endpoint is
+            # unavailable: the pool still contains downloaded, QA-rejected clips.
+            fallback_count = min(len(missing_slots), len(rejected_pool))
+            chosen_indices = list(range(fallback_count))
+            print(
+                "WARNING: Qwen returned no usable ranking; using the first "
+                f"{fallback_count} clips from the rejected pool as an emergency fallback."
+            )
         for slot_index, pool_index in zip(missing_slots, chosen_indices):
             accepted_by_slot[slot_index] = rejected_pool[pool_index]
             print(
@@ -957,6 +966,10 @@ def fetch_clips_for_shots(
     for path in out_path.glob("commons_round_*_candidate_*"):
         if path.is_file():
             path.unlink(missing_ok=True)
+    for frame_dir in out_path.glob("qwen_review_*"):
+        if frame_dir.is_dir():
+            import shutil
+            shutil.rmtree(frame_dir, ignore_errors=True)
 
     _save_source_credits(out_path, credits_by_slot)
     print(
