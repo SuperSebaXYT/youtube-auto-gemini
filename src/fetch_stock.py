@@ -123,7 +123,8 @@ def _search_wikimedia_videos_once(animal: str, limit: int = 30) -> list[dict]:
         "format": "json",
         "formatversion": 2,
         "generator": "search",
-        # Search broadly by species name. Shot descriptions are too specific for\n        # Commons titles and caused zero results for otherwise valid footage.\n        "gsrsearch": f"filetype:video {animal}",
+        # Search broadly by species name. Shot descriptions are too specific for
+        # Commons titles and caused zero results for otherwise valid footage.\n        "gsrsearch": f"filetype:video {animal}",
         "gsrnamespace": 6,
         "gsrlimit": max(1, min(int(limit), 50)),
         "prop": "imageinfo",
@@ -772,7 +773,8 @@ def fetch_clips_for_shots(
         if not str(shot.get("animal") or "").strip():
             raise RuntimeError(f"Visual shot {index + 1} is missing its target animal.")
 
-    # One species-level Commons search is shared by every shot in this video.\n    searched_queries = set()
+    # One species-level Commons search is shared by every shot in this video.
+    searched_queries = set()
     used_ids = set()
     accepted_by_slot = {}
     rejected_pool = []
@@ -805,13 +807,13 @@ def fetch_clips_for_shots(
                 video_id = candidate.get("video_id")
                 if not video_id or video_id in used_ids:
                     continue
-                used_ids.add(video_id)
                 download_serial += 1
                 downloaded = _download_round_candidate(
                     candidate, out_path, round_number, download_serial
                 )
                 if not downloaded:
                     continue
+                used_ids.add(video_id)
                 downloaded["slot_index"] = target_slot
                 downloaded["animal"] = str(shots[target_slot]["animal"]).strip()
                 downloaded["shot"] = shots[target_slot]
