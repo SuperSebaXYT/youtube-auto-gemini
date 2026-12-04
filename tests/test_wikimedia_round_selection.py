@@ -1,0 +1,106 @@
+"""Tests for the three-round Cosmic Curious Wikimedia footage selector."""
+import re
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from src.fetch_stock import fetch_clips_for_shots
+
+
+class WikimediaRoundSelectionTests(unittest.TestCase):
+    def _shots(self, count=15):
+        return [
+            {
+                "slot": index + 1,
+                "animal": "Archerfish",
+                "action": "swimming naturally",
+                "visual": f"clear view {index + 1}",
+                "search_query": f"Archerfish clear view {index + 1}",
+            }
+            for index in range(count)
+        ]
+
+    def test_rounds_are_15_then_remaining_and_qwen_selects_rejected_pool(self):
+        searched_queries = []
+        qa_round_counts = {1: 0, 2: 0, 3: 0}
+        qwen_calls = []
+
+        def search(query, limit=50):
+            searched_queries.append(query)
+            return [
+                {
+                    "video_id": f"{query}:{index}",
+                    "title": f"Archerfish footage {query} {index}",
+                    "media_url": f"https://upload.wikimedia.org/video/{len(searched_queries)}_{index}.webm",
+                    "credit": {
+                        "title": f"Archerfish footage {query} {index}",
+                        "author": "Uploader",
+                        "license": "CC BY 4.0",
+                        "license_url": "https://creativecommons.org/licenses/by/4.0/",
+                        "source_page": "https://commons.wikimedia.org/wiki/File:Archerfish.webm",
+                        "source": "Wikimedia Commons",
+                    },
+                }
+                for index in range(50)
+            ]
+
+        def download(candidate, path):
+            Path(path).write_bytes(b"x" * 12000)
+            return True
+
+        def visual_qa(paths, animal, strict_species=True):
+            verdicts = []
+            for path in paths:
+                match = re.search(
+                    r"commons_round_(\d+)_candidate_(\d+)",
+                    Path(path).name,
+                )
+                round_number = int(match.group(1))
+                serial = int(match.group(2))
+                qa_round_counts[round_number] += 1
+                if round_number == 1:
+                    passed = serial <= 10
+                elif round_number == 2:
+                    passed = serial <= 17
+                else:
+                    passed = False
+                verdicts.append((passed, f"mock_visual_qa={passed}"))
+            return verdicts
+
+        def qwen_rank(pool, needed):
+            qwen_calls.append((len(pool), needed))
+            return [0, 1, 2]
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                patch("src.fetch_stock._search_wikimedia_videos", side_effect=search),
+                patch("src.fetch_stock._download_wikimedia_video", side_effect=download),
+                patch("src.fetch_stock._verify_clip_batch_matches_shot", side_effect=visual_qa),
+                patch("src.fetch_stock._rank_rejected_clips_with_qwen", side_effect=qwen_rank),
+            ):
+                paths = fetch_clips_for_shots(self._shots(), temp_dir)
+
+            self.assertEqual(len(paths), 15)
+            self.assertTrue(all(Path(path).exists() for path in paths))
+            self.assertEqual(qa_round_counts, {1: 15, 2: 5, 3: 3})
+            self.assertEqual(qwen_calls, [(11, 3)])
+            self.assertIn("Archerfish clear view 1", searched_queries[0])
+
+    def test_stops_only_when_all_rounds_produce_zero_usable_clips(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                patch("src.fetch_stock._search_wikimedia_videos", return_value=[]),
+                patch("src.fetch_stock._download_wikimedia_video") as download,
+                patch("src.fetch_stock._verify_clip_batch_matches_shot") as visual_qa,
+                patch("src.fetch_stock._rank_rejected_clips_with_qwen", return_value=[]),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "zero usable clips"):
+                    fetch_clips_for_shots(self._shots(), temp_dir)
+
+            download.assert_not_called()
+            visual_qa.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
