@@ -904,11 +904,13 @@ def fetch_clips_for_shots(
         if index not in accepted_by_slot
     ]
     if missing_slots and rejected_pool:
+        qwen_fallback_used = False
         chosen_indices = _rank_rejected_clips_with_qwen(
             rejected_pool,
             needed=len(missing_slots),
         )
         if not chosen_indices:
+            qwen_fallback_used = True
             # Keep the footage stage alive when the ranking endpoint is
             # unavailable: the pool still contains downloaded, QA-rejected clips.
             fallback_count = min(len(missing_slots), len(rejected_pool))
@@ -920,7 +922,7 @@ def fetch_clips_for_shots(
         for slot_index, pool_index in zip(missing_slots, chosen_indices):
             rejected_pool[pool_index]["final_selection"] = (
                 "qwen_ranked_rejected_pool"
-                if len(chosen_indices) > 0
+                if not qwen_fallback_used
                 else "qwen_unavailable_emergency_fallback"
             )
             accepted_by_slot[slot_index] = rejected_pool[pool_index]
