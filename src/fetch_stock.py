@@ -196,7 +196,7 @@ The phrases will be searched independently in Wikimedia Commons. Return only JSO
     results = []
     seen = {str(animal).casefold().strip()}
     for value in values if isinstance(values, list) else []:
-        term = re.sub(r"\\s+", " ", str(value or "")).strip().strip("\\\"\'")
+        term = re.sub(r"\s+", " ", str(value or "")).strip().strip("\"'")
         if not term or len(term) > 100 or term.casefold() in seen:
             continue
         seen.add(term.casefold())
