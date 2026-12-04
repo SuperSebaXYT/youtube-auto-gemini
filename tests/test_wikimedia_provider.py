@@ -54,6 +54,9 @@ class WikimediaLicenseTests(unittest.TestCase):
 
     def test_search_returns_only_licensed_video_files_with_creator(self):
         class FakeResponse:
+            status_code = 200
+            headers = {}
+
             def raise_for_status(self):
                 return None
 
