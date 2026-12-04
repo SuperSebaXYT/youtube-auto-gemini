@@ -58,8 +58,8 @@ def _commons_license_allowed(metadata: dict) -> bool:
     return "creativecommons.org/licenses/by/" in license_url
 
 
-def _search_wikimedia_videos(animal: str, limit: int = 30) -> list[dict]:
-    """Find Commons video files for one exact animal and retain only approved licenses."""
+def _search_wikimedia_videos_once(animal: str, limit: int = 30) -> list[dict]:
+    """Search Commons for one animal query and retain only approved-license videos."""
     from urllib.parse import urlparse
 
     animal = str(animal or "").strip()
@@ -169,6 +169,75 @@ def _search_wikimedia_videos(animal: str, limit: int = 30) -> list[dict]:
         f"with CC BY, CC0 or Public Domain licensing for {animal!r}."
     )
     return candidates
+
+
+def _ai_commons_search_terms(animal: str, max_terms: int = 6) -> list[str]:
+    """Ask the configured text AI for alternate animal names used in Commons file titles."""
+    from src.freeinference_client import generate
+
+    prompt = f"""
+You are expanding search terms for finding REAL VIDEO FILES on Wikimedia Commons.
+Target animal: {animal}
+
+Return a JSON object with one key "queries", containing up to {max_terms} short search phrases.
+Include scientifically correct alternatives where known: scientific/binomial name, accepted
+common-name variants, former names, and distinctive taxonomic names. Do not invent species,
+do not broaden to unrelated animals, and do not include license filters or websites.
+The phrases will be searched independently in Wikimedia Commons. Return only JSON.
+"""
+    try:
+        raw = generate(prompt, max_output_tokens=350, json_mode=True)
+        payload = json.loads(raw)
+        values = payload.get("queries", []) if isinstance(payload, dict) else []
+    except Exception as exc:
+        print(f"WARNING: AI Commons query expansion failed for {animal!r}: {exc}")
+        return []
+
+    results = []
+    seen = {str(animal).casefold().strip()}
+    for value in values if isinstance(values, list) else []:
+        term = re.sub(r"\\s+", " ", str(value or "")).strip().strip('"\\'')
+        if not term or len(term) > 100 or term.casefold() in seen:
+            continue
+        seen.add(term.casefold())
+        results.append(term)
+        if len(results) >= max_terms:
+            break
+    print(
+        f"AI Commons search: generated {len(results)} alternative query "
+        f"phrase(s) for {animal!r}."
+    )
+    return results
+
+
+def _search_wikimedia_videos(animal: str, limit: int = 30) -> list[dict]:
+    """Search exact animal name first, then AI-generated verified-name alternatives."""
+    primary = _search_wikimedia_videos_once(animal, limit=limit)
+    if primary:
+        return primary
+
+    print(
+        f"Wikimedia Commons: no approved video candidates for {animal!r}; "
+        "asking AI for alternate scientific/common-name searches."
+    )
+    alternatives = _ai_commons_search_terms(animal)
+    combined = []
+    seen_ids = set()
+    for term in alternatives:
+        candidates = _search_wikimedia_videos_once(term, limit=limit)
+        for candidate in candidates:
+            video_id = candidate.get("video_id")
+            if video_id and video_id not in seen_ids:
+                seen_ids.add(video_id)
+                combined.append(candidate)
+        if len(combined) >= limit:
+            break
+
+    print(
+        f"Wikimedia Commons AI-expanded search: found {len(combined)} "
+        f"approved video candidate(s) for {animal!r}."
+    )
+    return combined[:limit]
 
 
 def _download_wikimedia_video(candidate: dict, clip_path: Path) -> bool:
