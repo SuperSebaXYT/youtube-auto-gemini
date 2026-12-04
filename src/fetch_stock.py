@@ -348,6 +348,7 @@ def _verify_clip_batch_matches_shot(
     clip_paths: list[Path],
     animal: str,
     strict_species: bool = True,
+    shot_contexts: list[dict] | None = None,
 ) -> list[tuple[bool, str]]:
     """Verify up to three clips for the same shot in one vision request."""
     from src.freeinference_client import generate_vision, is_vision_available
@@ -374,18 +375,41 @@ def _verify_clip_batch_matches_shot(
             if strict_species else
             "TARGET ANIMAL: any recognizable real wild animal. Reject humans, objects, food, toys, drawings, models, and scenery without a clearly visible animal."
         )
+        if shot_contexts is not None:
+            if len(shot_contexts) != len(clip_paths):
+                raise ValueError("Visual QA requires one shot context per clip.")
+            shot_rules = []
+            for index, shot in enumerate(shot_contexts, start=1):
+                shot_rules.append(
+                    f"CLIP {index} TARGET SHOT: animal={shot.get('animal', animal)}; "
+                    f"action={shot.get('action', 'natural movement')}; "
+                    f"visual={shot.get('visual', 'clear wildlife footage')}; "
+                    f"search_query={shot.get('search_query', '')}."
+                )
+            fit_instruction = (
+                "Evaluate each clip against its own target shot below. A clip passes only "
+                "when the target animal is visible AND the actual footage reasonably fits "
+                "the requested action, framing, or visual. Reject a clip that shows the "
+                "right animal but is clearly unsuitable for that shot. Do not require an "
+                "exact rare behavior when a close, natural visual match is usable.\\n"
+                + "\\n".join(shot_rules)
+            )
+        else:
+            fit_instruction = (
+                "For EACH clip independently, decide whether the required animal is "
+                "recognizable, reasonably clear/prominent, and shown in usable wildlife footage. "
+                "Do not assess narration-specific action or framing."
+            )
         prompt = f"""
-You are checking {len(clip_paths)} separate wildlife video clips for the SAME shot.
+You are checking {len(clip_paths)} separate wildlife video clips.
 {identity_rule}
+{fit_instruction}
 
 The images are grouped by clip in order. Each clip has exactly three frames:
 clip 1 = images 1-3, clip 2 = images 4-6, clip 3 = images 7-9.
 If fewer than three clips are supplied, only evaluate the listed groups.
-For EACH clip independently, decide whether the required animal is recognizable,
-reasonably clear/prominent, and shown in usable wildlife footage.
-Ignore narration, action, pose, habitat, camera angle, and background.
-Do not demand rare behavior or impossible species-level details.
 Do not let one clip affect another clip's verdict.
+Do not demand rare behavior or impossible species-level details.
 
 Return exactly one line per supplied clip, in this format:
 1 MATCH
@@ -848,6 +872,7 @@ def fetch_clips_for_shots(
                     [item["path"] for item in batch],
                     animal=batch[0]["animal"],
                     strict_species=True,
+                    shot_contexts=[item["shot"] for item in batch],
                 )
                 if len(verdicts) != len(batch):
                     raise RuntimeError(
