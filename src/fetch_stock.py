@@ -771,17 +771,23 @@ def fetch_clips_for_shots(
 
     def _take_spill_candidate(
         missing_slots: list[int],
+        assigned_slots: set[int],
         round_number: int,
     ) -> dict | None:
-        """Use another query's unused result if a particular shot has no result."""
+        """Use any remaining query's unused result to fill the next open slot."""
+        target_slot = next(
+            (slot for slot in missing_slots if slot not in assigned_slots),
+            None,
+        )
+        if target_slot is None:
+            return None
         for source_slot in range(len(shots)):
-            if source_slot in missing_slots:
-                result = _take_candidate(source_slot, round_number)
-                if result:
-                    result["slot_index"] = missing_slots[0]
-                    result["animal"] = str(shots[missing_slots[0]]["animal"]).strip()
-                    result["shot"] = shots[missing_slots[0]]
-                    return result
+            result = _take_candidate(source_slot, round_number)
+            if result:
+                result["slot_index"] = target_slot
+                result["animal"] = str(shots[target_slot]["animal"]).strip()
+                result["shot"] = shots[target_slot]
+                return result
         return None
 
     for round_number in range(1, 4):
@@ -807,11 +813,19 @@ def fetch_clips_for_shots(
             if candidate:
                 round_candidates.append(candidate)
 
+        assigned_slots = {
+            item["slot_index"] for item in round_candidates
+        }
         while len(round_candidates) < needed:
-            candidate = _take_spill_candidate(missing_slots, round_number)
+            candidate = _take_spill_candidate(
+                missing_slots,
+                assigned_slots,
+                round_number,
+            )
             if not candidate:
                 break
             round_candidates.append(candidate)
+            assigned_slots.add(candidate["slot_index"])
 
         print(
             f"WIKIMEDIA ROUND {round_number}: downloaded "
