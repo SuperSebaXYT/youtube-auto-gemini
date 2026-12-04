@@ -34,7 +34,11 @@ from src.generate_script import (
 )
 from src.quality_gate import validate_and_repair
 from src.tts import synthesize_speech
-from src.fetch_stock import fetch_clips_for_topic, fetch_clips_for_shots
+from src.fetch_stock import (
+    CommonsRateLimitError,
+    fetch_clips_for_topic,
+    fetch_clips_for_shots,
+)
 from src.assemble_video import assemble_video
 from src.generate_thumbnail import generate_thumbnail
 from src.generate_kids_video import generate_kids_video
@@ -513,6 +517,11 @@ def _run_once(
                         str(clips_dir),
                         orientation=orientation,
                     )
+
+                except CommonsRateLimitError:
+                    # A global Commons throttle is not a species/footage failure.
+                    # Stop this run and let the scheduler retry the same slot later.
+                    raise
 
                 except Exception as exc:
                     raise VisualSourcingFailedError(
