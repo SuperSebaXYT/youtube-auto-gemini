@@ -250,7 +250,11 @@ def get_daily_brain_topic(
     # Exclude topics consumed today AND topics already used/saved anywhere
     # in the channel's persistent history. This makes the first check agree
     # with generate_script.py's independent final duplicate guard.
-    channel_history = _load_channel_topic_history(channel_id)
+    channel_history = (
+        _load_channel_topic_history(channel_id)
+        if channel_id == "cosmic_curious"
+        else []
+    )
     used_topics = {
         _normalize_topic(topic)
         for topic in progress["used_topics"]
@@ -288,7 +292,7 @@ def get_daily_brain_topic(
                 f"ranked queue: {topic}"
             )
             continue
-        if _is_duplicate_topic(topic, all_exclusions):
+        if channel_id == "cosmic_curious" and _is_duplicate_topic(topic, all_exclusions):
             print(
                 "Daily Brain: skipping a topic already present in channel "
                 f"history; trying the next Winner Hunter rank: {topic}"
