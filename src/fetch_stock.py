@@ -793,6 +793,7 @@ def fetch_clips_for_shots(
     # and distribute them across open shots instead of throwing 49 away and
     # issuing another expensive API search for every shot.
     candidate_pool = []
+    commons_rate_limited = False
 
     def _search_and_download(
         source_slot: int,
@@ -891,7 +892,8 @@ def fetch_clips_for_shots(
                     round_number,
                 )
             except CommonsRateLimitError:
-                # Do not keep hammering a service that has explicitly throttled us.
+                # Stop API traffic, but finish QA/ranking with clips already downloaded.
+                commons_rate_limited = True
                 break
             if candidate:
                 round_candidates.append(candidate)
@@ -915,6 +917,7 @@ def fetch_clips_for_shots(
                         round_number,
                     )
                 except CommonsRateLimitError:
+                    commons_rate_limited = True
                     break
                 if candidate:
                     break
@@ -1023,6 +1026,11 @@ def fetch_clips_for_shots(
         if index in accepted_by_slot
     ]
     if not selected_items:
+        if commons_rate_limited:
+            raise CommonsRateLimitError(
+                "Wikimedia Commons rate-limited the search and no usable clips "
+                "could be recovered from the current run."
+            )
         raise RuntimeError(
             "Wikimedia Commons sourcing produced zero usable clips after all "
             "three rounds and the final Qwen rejected-pool ranking."
