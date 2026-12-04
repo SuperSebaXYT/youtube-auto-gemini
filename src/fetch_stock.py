@@ -452,7 +452,8 @@ Use only MATCH or NO_MATCH after each number. No JSON or explanation.
                 return [
                     (
                         verdicts[index] == "MATCH",
-                        f"animal_type_match={verdicts[index] == 'MATCH'}; vision_verdict={verdicts[index]}"
+                        f"visual_qa_verdict={verdicts[index]}; "
+                        f"target_shot_checked={shot_contexts is not None}"
                     )
                     for index in range(1, len(clip_paths) + 1)
                 ]
