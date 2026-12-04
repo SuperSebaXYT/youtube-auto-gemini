@@ -8,6 +8,7 @@ import json
 import os
 import sys
 from datetime import datetime, timezone
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import yaml
@@ -142,7 +143,55 @@ def run_daily_brain(channel_id: str) -> dict:
         count=30,
     )
 
-    print(f"Concrete candidate topics: {len(candidates)}")
+    # Deterministic first-line duplicate elimination. Use the same 0.94
+    # similarity threshold as generate_script.py's final Winner Hunter guard,
+    # and compare against both the persisted upload history and agent memory.
+    if channel_id == "cosmic_curious":
+        def normalize_topic(value: str) -> str:
+            return " ".join(str(value or "").casefold().split())
+
+        unique_candidates = []
+        seen_candidate_topics = []
+        for candidate in candidates:
+            topic = str(candidate.get("topic", "")).strip()
+            normalized = normalize_topic(topic)
+            duplicate_of = next(
+                (
+                    old_topic
+                    for old_topic in [*previous, *seen_candidate_topics]
+                    if normalized
+                    and (
+                        normalized == normalize_topic(old_topic)
+                        or SequenceMatcher(
+                            None, normalized, normalize_topic(old_topic)
+                        ).ratio() >= 0.94
+                    )
+                ),
+                None,
+            )
+            if duplicate_of is not None or not normalized:
+                print(
+                    "Deterministic Novelty Filter: rejected duplicate before "
+                    f"AI QA / Winner Hunter: {topic}"
+                )
+                continue
+            unique_candidates.append(candidate)
+            seen_candidate_topics.append(topic)
+
+        removed_count = len(candidates) - len(unique_candidates)
+        candidates = unique_candidates
+        print(
+            "Deterministic Novelty Filter: "
+            f"{len(candidates)} unique candidates remain; "
+            f"{removed_count} duplicates removed."
+        )
+        if not candidates:
+            raise RuntimeError(
+                "All AI-generated topics were duplicates. "
+                "Winner Hunter will not rank reused topics."
+            )
+
+    print(f"Concrete candidate topics after deterministic deduplication: {len(candidates)}")
     candidate_topics = [x["topic"] for x in candidates]
 
     print("\nSTEP 5A — STANDARD NOVELTY QA (ALL CANDIDATES)")
