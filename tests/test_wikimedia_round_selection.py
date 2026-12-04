@@ -85,6 +85,7 @@ class WikimediaRoundSelectionTests(unittest.TestCase):
             self.assertEqual(len(paths), 15)
             self.assertTrue(all(Path(path).exists() for path in paths))
             self.assertEqual(qa_round_counts, {1: 15, 2: 5, 3: 3})
+            self.assertEqual(len(searched_queries), 23)
             self.assertEqual(qwen_calls, [(11, 3)])
             with open(Path(temp_dir) / "source_credits.json", encoding="utf-8") as handle:
                 audit = json.load(handle)
@@ -92,6 +93,10 @@ class WikimediaRoundSelectionTests(unittest.TestCase):
             self.assertEqual(
                 sum(item["visual_qa_status"] == "MATCH" for item in audit),
                 12,
+            )
+            self.assertEqual(
+                sum(item["visual_qa_status"] == "NO_MATCH" for item in audit),
+                3,
             )
             self.assertEqual(
                 sum(item["final_selection"] == "qwen_ranked_rejected_pool" for item in audit),
