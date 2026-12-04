@@ -137,7 +137,9 @@ class WikimediaLicenseTests(unittest.TestCase):
         self.assertEqual(results[0]["author"], "Uploader")
         self.assertEqual(results[0]["license"], "CC BY 4.0")
         self.assertEqual(mocked_get.call_args.kwargs["params"]["gsrnamespace"], 6)
-        self.assertIn("Archerfish", mocked_get.call_args.kwargs["params"]["gsrsearch"])
+        commons_query = mocked_get.call_args.kwargs["params"]["gsrsearch"]
+        self.assertIn("Archerfish", commons_query)
+        self.assertNotIn(chr(34), commons_query)
 
     def test_download_rejects_non_wikimedia_host_without_request(self):
         with patch("src.fetch_stock.requests.get") as mocked_get:
