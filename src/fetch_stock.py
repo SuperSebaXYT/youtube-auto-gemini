@@ -123,7 +123,7 @@ def _search_wikimedia_videos_once(animal: str, limit: int = 30) -> list[dict]:
         "format": "json",
         "formatversion": 2,
         "generator": "search",
-        "gsrsearch": f'filetype:video "{animal}"',
+        # Search broadly by species name. Shot descriptions are too specific for\n        # Commons titles and caused zero results for otherwise valid footage.\n        "gsrsearch": f"filetype:video {animal}",
         "gsrnamespace": 6,
         "gsrlimit": max(1, min(int(limit), 50)),
         "prop": "imageinfo",
@@ -609,25 +609,13 @@ def _download_verified_commons_clips(
 
 
 def _shot_search_queries(shot: dict) -> list[str]:
-    """Build ordered Commons queries from the AI visual plan, then safe fallbacks."""
-    animal = str(shot.get("animal") or "").strip()
-    values = [
-        shot.get("search_query"),
-        f"{animal} {shot.get('action', '')}".strip(),
-        f"{animal} {shot.get('visual', '')}".strip(),
-        f"{animal} wildlife video footage",
-        f"{animal} natural habitat footage",
-        animal,
-    ]
-    queries = []
-    seen = set()
-    for value in values:
-        query = re.sub(r"\s+", " ", str(value or "")).strip()
-        key = query.casefold()
-        if query and key not in seen:
-            seen.add(key)
-            queries.append(query)
-    return queries
+    """Return a broad species-level query; match individual shots after retrieval."""
+    animal = re.sub(
+        r"\s+", " ", str(shot.get("animal") or "").strip()
+    )
+    # Do not send narration/shot-specific prose to Commons. Search by species,
+    # collect a reusable candidate pool, then let Visual QA assess shot fit.
+    return [animal] if animal else []
 
 
 def _download_round_candidate(
@@ -784,7 +772,7 @@ def fetch_clips_for_shots(
         if not str(shot.get("animal") or "").strip():
             raise RuntimeError(f"Visual shot {index + 1} is missing its target animal.")
 
-    searched_queries = {index: set() for index in range(len(shots))}
+    # One species-level Commons search is shared by every shot in this video.\n    searched_queries = set()
     used_ids = set()
     accepted_by_slot = {}
     rejected_pool = []
@@ -803,12 +791,12 @@ def fetch_clips_for_shots(
         """Reuse cached Commons results before making another API request."""
         nonlocal download_serial
         queries = _shot_search_queries(shots[source_slot])
-        query_index = min(round_number - 1, len(queries) - 1)
+        query_index = 0
         if query_index < 0:
             return None
         query = queries[query_index]
         query_key = query.casefold()
-        if query_key in searched_queries[source_slot]:
+        if query_key in searched_queries:
             query = ""
 
         def _take_from_pool(search_query: str) -> dict | None:
@@ -838,7 +826,7 @@ def fetch_clips_for_shots(
 
         if not query:
             return None
-        searched_queries[source_slot].add(query_key)
+        searched_queries.add(query_key)
         print(
             f"Wikimedia Commons round {round_number} search for shot "
             f"{source_slot + 1}: {query!r}"
