@@ -49,7 +49,7 @@ class WikimediaRoundSelectionTests(unittest.TestCase):
             Path(path).write_bytes(b"x" * 12000)
             return True
 
-        def visual_qa(paths, animal, strict_species=True):
+        def visual_qa(paths, animal, strict_species=True, shot_contexts=None):
             verdicts = []
             for path in paths:
                 match = re.search(
