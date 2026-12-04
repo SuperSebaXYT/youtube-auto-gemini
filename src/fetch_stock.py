@@ -338,8 +338,10 @@ def _extract_audit_frames(clip_path: Path, frame_dir: Path) -> list[Path]:
         if result.returncode == 0 and frame_path.exists() and frame_path.stat().st_size > 1000:
             frames.append(frame_path)
 
-    if not frames:
-        raise RuntimeError("Could not extract any frames for visual verification.")
+    if len(frames) != 3:
+        raise RuntimeError(
+            f"Visual verification requires exactly three sample frames; extracted {len(frames)}."
+        )
 
     return frames
 
@@ -350,7 +352,7 @@ def _verify_clip_batch_matches_shot(
     strict_species: bool = True,
     shot_contexts: list[dict] | None = None,
 ) -> list[tuple[bool, str]]:
-    """Verify up to three clips for the same shot in one vision request."""
+    """Verify up to three clips, with a separate target-shot context for each clip."""
     from src.freeinference_client import generate_vision, is_vision_available
 
     if not clip_paths:
@@ -605,7 +607,7 @@ def _rank_rejected_clips_with_qwen(
 ) -> list[int]:
     """
     Ask Qwen to rank rejected clips by editing usefulness only.
-    Visual QA has already made the animal-identity decision; this is not repeated.
+    Visual QA has already checked animal identity and shot fit; neither is repeated.
     Returns zero-based indices into rejected_pool, best first.
     """
     from src.freeinference_client import generate_vision
@@ -636,7 +638,7 @@ def _rank_rejected_clips_with_qwen(
         return []
 
     labels = "\n".join(
-        f"Clip {position + 1}: three consecutive sample frames."
+        f"Clip {position + 1}: three evenly spaced sample frames."
         for position in range(len(usable_indices))
     )
     prompt = f"""
@@ -708,8 +710,8 @@ def fetch_clips_for_shots(
     orientation: str = "portrait",
 ) -> list:
     """
-    Source up to 15 verified Commons clips in three global rounds:
-    15 candidates, then the remaining count, then the remaining count.
+    Source the requested number of Commons clips in three global rounds:
+    requested count, then the remaining count, then the remaining count.
     Rejected clips are retained for one final Qwen usability ranking.
     """
     if not shots:
@@ -918,7 +920,7 @@ def fetch_clips_for_shots(
                 f"{rejected_pool[pool_index]['candidate']['title']}."
             )
 
-    # Return every usable clip if the source cannot supply all 15. The
+    # Return every usable clip if the source cannot supply the full requested count. The
     # sourcing stage fails only when it has zero usable clips in total.
     selected_items = [
         accepted_by_slot[index]
