@@ -391,7 +391,7 @@ def _verify_clip_batch_matches_shot(
                 "when the target animal is visible AND the actual footage reasonably fits "
                 "the requested action, framing, or visual. Reject a clip that shows the "
                 "right animal but is clearly unsuitable for that shot. Do not require an "
-                "exact rare behavior when a close, natural visual match is usable.\\n"
+                "exact rare behavior when a close, natural visual match is usable.\n"
                 + "\n".join(shot_rules)
             )
         else:
@@ -731,52 +731,43 @@ def fetch_clips_for_shots(
         if not str(shot.get("animal") or "").strip():
             raise RuntimeError(f"Visual shot {index + 1} is missing its target animal.")
 
-    candidate_queues = {index: [] for index in range(len(shots))}
     searched_queries = {index: set() for index in range(len(shots))}
-    queued_ids = set()
     used_ids = set()
     accepted_by_slot = {}
     rejected_pool = []
     download_serial = 0
 
-    def _fill_queue(slot_index: int, round_number: int) -> None:
-        """Search one fresh AI-planned query per round when a slot queue is empty."""
-        if candidate_queues[slot_index]:
-            return
-        queries = _shot_search_queries(shots[slot_index])
+    def _search_and_download(
+        source_slot: int,
+        target_slot: int,
+        round_number: int,
+    ) -> dict | None:
+        """Search one fresh round-specific query and download one unique result."""
+        nonlocal download_serial
+        queries = _shot_search_queries(shots[source_slot])
         query_index = min(round_number - 1, len(queries) - 1)
         if query_index < 0:
-            return
+            return None
         query = queries[query_index]
         query_key = query.casefold()
-        if query_key in searched_queries[slot_index]:
-            return
-        searched_queries[slot_index].add(query_key)
+        if query_key in searched_queries[source_slot]:
+            return None
+        searched_queries[source_slot].add(query_key)
+
         print(
             f"Wikimedia Commons round {round_number} search for shot "
-            f"{slot_index + 1}: {query!r}"
+            f"{source_slot + 1}: {query!r}"
         )
         try:
-            found = _search_wikimedia_videos(query, limit=50)
+            candidates = _search_wikimedia_videos(query, limit=50)
         except Exception as exc:
             print(
-                f"WARNING: Commons query failed for shot {slot_index + 1} "
+                f"WARNING: Commons query failed for shot {source_slot + 1} "
                 f"({query!r}): {exc}"
             )
-            return
-        for candidate in found:
-            video_id = candidate.get("video_id")
-            if not video_id or video_id in queued_ids or video_id in used_ids:
-                continue
-            queued_ids.add(video_id)
-            candidate_queues[slot_index].append(candidate)
+            return None
 
-    def _take_candidate(slot_index: int, round_number: int) -> dict | None:
-        """Take and download the next unique candidate for a slot."""
-        nonlocal download_serial
-        _fill_queue(slot_index, round_number)
-        while candidate_queues[slot_index]:
-            candidate = candidate_queues[slot_index].pop(0)
+        for candidate in candidates:
             video_id = candidate.get("video_id")
             if not video_id or video_id in used_ids:
                 continue
@@ -785,35 +776,13 @@ def fetch_clips_for_shots(
             downloaded = _download_round_candidate(
                 candidate, out_path, round_number, download_serial
             )
-            if downloaded:
-                downloaded["slot_index"] = slot_index
-                downloaded["animal"] = str(shots[slot_index]["animal"]).strip()
-                downloaded["shot"] = shots[slot_index]
-                downloaded["search_query"] = candidate.get(
-                    "search_query"
-                ) or str(shots[slot_index].get("search_query") or "")
-                return downloaded
-        return None
-
-    def _take_spill_candidate(
-        missing_slots: list[int],
-        assigned_slots: set[int],
-        round_number: int,
-    ) -> dict | None:
-        """Use any remaining query's unused result to fill the next open slot."""
-        target_slot = next(
-            (slot for slot in missing_slots if slot not in assigned_slots),
-            None,
-        )
-        if target_slot is None:
-            return None
-        for source_slot in range(len(shots)):
-            result = _take_candidate(source_slot, round_number)
-            if result:
-                result["slot_index"] = target_slot
-                result["animal"] = str(shots[target_slot]["animal"]).strip()
-                result["shot"] = shots[target_slot]
-                return result
+            if not downloaded:
+                continue
+            downloaded["slot_index"] = target_slot
+            downloaded["animal"] = str(shots[target_slot]["animal"]).strip()
+            downloaded["shot"] = shots[target_slot]
+            downloaded["search_query"] = query
+            return downloaded
         return None
 
     for round_number in range(1, 4):
@@ -832,26 +801,41 @@ def fetch_clips_for_shots(
         )
 
         round_candidates = []
+        assigned_slots = set()
         for slot_index in missing_slots:
             if len(round_candidates) >= needed:
                 break
-            candidate = _take_candidate(slot_index, round_number)
-            if candidate:
-                round_candidates.append(candidate)
-
-        assigned_slots = {
-            item["slot_index"] for item in round_candidates
-        }
-        while len(round_candidates) < needed:
-            candidate = _take_spill_candidate(
-                missing_slots,
-                assigned_slots,
+            candidate = _search_and_download(
+                slot_index,
+                slot_index,
                 round_number,
             )
+            if candidate:
+                round_candidates.append(candidate)
+                assigned_slots.add(slot_index)
+
+        # If a missing shot has no fresh result, use unused search variants
+        # from other shot queries, assigning each new clip to one open slot.
+        while len(round_candidates) < needed:
+            target_slot = next(
+                (slot for slot in missing_slots if slot not in assigned_slots),
+                None,
+            )
+            if target_slot is None:
+                break
+            candidate = None
+            for source_slot in range(len(shots)):
+                candidate = _search_and_download(
+                    source_slot,
+                    target_slot,
+                    round_number,
+                )
+                if candidate:
+                    break
             if not candidate:
                 break
             round_candidates.append(candidate)
-            assigned_slots.add(candidate["slot_index"])
+            assigned_slots.add(target_slot)
 
         print(
             f"WIKIMEDIA ROUND {round_number}: downloaded "
