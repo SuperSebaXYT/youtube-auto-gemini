@@ -1,4 +1,5 @@
 """Tests for the three-round Cosmic Curious Wikimedia footage selector."""
+import json
 import re
 import tempfile
 import unittest
@@ -85,6 +86,17 @@ class WikimediaRoundSelectionTests(unittest.TestCase):
             self.assertTrue(all(Path(path).exists() for path in paths))
             self.assertEqual(qa_round_counts, {1: 15, 2: 5, 3: 3})
             self.assertEqual(qwen_calls, [(11, 3)])
+            with open(Path(temp_dir) / "source_credits.json", encoding="utf-8") as handle:
+                audit = json.load(handle)
+            self.assertEqual(len(audit), 15)
+            self.assertEqual(
+                sum(item["visual_qa_status"] == "MATCH" for item in audit),
+                12,
+            )
+            self.assertEqual(
+                sum(item["final_selection"] == "qwen_ranked_rejected_pool" for item in audit),
+                3,
+            )
             self.assertIn("Archerfish clear view 1", searched_queries[0])
 
     def test_stops_only_when_all_rounds_produce_zero_usable_clips(self):
