@@ -102,7 +102,7 @@ class WikimediaRoundSelectionTests(unittest.TestCase):
                 sum(item["final_selection"] == "qwen_ranked_rejected_pool" for item in audit),
                 3,
             )
-            self.assertIn("Archerfish clear view 1", searched_queries[0])
+            self.assertEqual(searched_queries, ["Archerfish"])
 
     def test_stops_only_when_all_rounds_produce_zero_usable_clips(self):
         with tempfile.TemporaryDirectory() as temp_dir:
