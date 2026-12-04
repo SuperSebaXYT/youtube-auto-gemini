@@ -85,7 +85,7 @@ class WikimediaRoundSelectionTests(unittest.TestCase):
             self.assertEqual(len(paths), 15)
             self.assertTrue(all(Path(path).exists() for path in paths))
             self.assertEqual(qa_round_counts, {1: 15, 2: 5, 3: 3})
-            self.assertEqual(len(searched_queries), 23)
+            self.assertEqual(len(searched_queries), 1)  # one 50-result search is reused across slots and rounds
             self.assertEqual(qwen_calls, [(11, 3)])
             with open(Path(temp_dir) / "source_credits.json", encoding="utf-8") as handle:
                 audit = json.load(handle)
