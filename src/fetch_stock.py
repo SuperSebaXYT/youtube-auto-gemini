@@ -567,6 +567,8 @@ def _shot_search_queries(shot: dict) -> list[str]:
         shot.get("search_query"),
         f"{animal} {shot.get('action', '')}".strip(),
         f"{animal} {shot.get('visual', '')}".strip(),
+        f"{animal} wildlife video footage",
+        f"{animal} natural habitat footage",
         animal,
     ]
     queries = []
