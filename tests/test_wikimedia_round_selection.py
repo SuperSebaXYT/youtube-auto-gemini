@@ -102,5 +102,47 @@ class WikimediaRoundSelectionTests(unittest.TestCase):
             visual_qa.assert_not_called()
 
 
+    def test_partial_result_continues_when_at_least_one_clip_exists(self):
+        calls = {"search": 0}
+
+        candidate = {
+            "video_id": "commons:one-usable-clip",
+            "title": "Archerfish usable footage",
+            "media_url": "https://upload.wikimedia.org/video/one.webm",
+            "credit": {
+                "title": "Archerfish usable footage",
+                "author": "Uploader",
+                "license": "CC BY 4.0",
+                "license_url": "https://creativecommons.org/licenses/by/4.0/",
+                "source_page": "https://commons.wikimedia.org/wiki/File:Archerfish.webm",
+                "source": "Wikimedia Commons",
+            },
+        }
+
+        def search(query, limit=50):
+            calls["search"] += 1
+            return [candidate] if calls["search"] == 1 else []
+
+        def download(item, path):
+            Path(path).write_bytes(b"x" * 12000)
+            return True
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                patch("src.fetch_stock._search_wikimedia_videos", side_effect=search),
+                patch("src.fetch_stock._download_wikimedia_video", side_effect=download),
+                patch(
+                    "src.fetch_stock._verify_clip_batch_matches_shot",
+                    return_value=[(True, "mock_visual_qa=True")],
+                ),
+                patch("src.fetch_stock._rank_rejected_clips_with_qwen") as qwen,
+            ):
+                paths = fetch_clips_for_shots(self._shots(), temp_dir)
+
+            self.assertEqual(len(paths), 1)
+            self.assertTrue(Path(paths[0]).exists())
+            qwen.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
