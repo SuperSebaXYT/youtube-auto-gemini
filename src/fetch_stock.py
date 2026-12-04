@@ -124,7 +124,8 @@ def _search_wikimedia_videos_once(animal: str, limit: int = 30) -> list[dict]:
         "formatversion": 2,
         "generator": "search",
         # Search broadly by species name. Shot descriptions are too specific for
-        # Commons titles and caused zero results for otherwise valid footage.\n        "gsrsearch": f"filetype:video {animal}",
+        # Commons titles and caused zero results for otherwise valid footage.
+        "gsrsearch": f"filetype:video {animal}",
         "gsrnamespace": 6,
         "gsrlimit": max(1, min(int(limit), 50)),
         "prop": "imageinfo",
