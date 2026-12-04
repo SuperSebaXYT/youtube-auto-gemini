@@ -14,6 +14,52 @@ COMMONS_API_URL = "https://commons.wikimedia.org/w/api.php"
 COMMONS_USER_AGENT = "CosmicCurious/1.0 (automated wildlife video sourcing)"
 COMMONS_VIDEO_EXTENSIONS = {".webm", ".ogv", ".ogg", ".mp4", ".m4v", ".mov", ".avi"}
 COMMONS_MAX_DOWNLOAD_BYTES = 250 * 1024 * 1024
+COMMONS_MIN_REQUEST_INTERVAL = 1.0
+_COMMONS_LAST_REQUEST_AT = 0.0
+
+
+class CommonsRateLimitError(RuntimeError):
+    """Commons is still rate-limiting this process after bounded retries."""
+
+
+def _commons_api_get(params: dict):
+    """Make paced Commons API requests and respect bounded HTTP 429 backoff."""
+    global _COMMONS_LAST_REQUEST_AT
+    for attempt in range(4):
+        elapsed = time.monotonic() - _COMMONS_LAST_REQUEST_AT
+        if elapsed < COMMONS_MIN_REQUEST_INTERVAL:
+            time.sleep(COMMONS_MIN_REQUEST_INTERVAL - elapsed)
+        _COMMONS_LAST_REQUEST_AT = time.monotonic()
+        response = requests.get(
+            COMMONS_API_URL,
+            params=params,
+            headers={
+                "User-Agent": COMMONS_USER_AGENT,
+                "Accept": "application/json",
+            },
+            timeout=(15, 35),
+        )
+        if response.status_code != 429:
+            response.raise_for_status()
+            return response
+
+        retry_after = response.headers.get("Retry-After", "")
+        try:
+            wait_seconds = float(retry_after)
+        except (TypeError, ValueError):
+            wait_seconds = 5 * (2 ** attempt)
+        wait_seconds = max(2.0, min(wait_seconds, 60.0))
+        if attempt == 3:
+            raise CommonsRateLimitError(
+                f"Wikimedia Commons returned HTTP 429 after 4 attempts; "
+                f"last retry delay was {wait_seconds:.0f}s."
+            )
+        print(
+            f"WARNING: Wikimedia Commons rate limit (HTTP 429); "
+            f"waiting {wait_seconds:.0f}s before retry {attempt + 2}/4."
+        )
+        time.sleep(wait_seconds)
+    raise CommonsRateLimitError("Wikimedia Commons rate limit retries exhausted.")
 
 
 def _commons_metadata_value(metadata: dict, key: str) -> str:
@@ -80,16 +126,7 @@ def _search_wikimedia_videos_once(animal: str, limit: int = 30) -> list[dict]:
             "LicenseShortName|LicenseUrl|Artist|Credit|ObjectName|UsageTerms"
         ),
     }
-    response = requests.get(
-        COMMONS_API_URL,
-        params=params,
-        headers={
-            "User-Agent": COMMONS_USER_AGENT,
-            "Accept": "application/json",
-        },
-        timeout=(15, 35),
-    )
-    response.raise_for_status()
+    response = _commons_api_get(params)
     payload = response.json()
     if payload.get("error"):
         raise RuntimeError(f"Wikimedia Commons API error: {payload['error']}")
@@ -171,7 +208,7 @@ def _search_wikimedia_videos_once(animal: str, limit: int = 30) -> list[dict]:
     return candidates
 
 
-def _ai_commons_search_terms(animal: str, max_terms: int = 6) -> list[str]:
+def _ai_commons_search_terms(animal: str, max_terms: int = 3) -> list[str]:
     """Ask the configured text AI for alternate animal names used in Commons file titles."""
     from src.freeinference_client import generate
 
@@ -212,18 +249,23 @@ The phrases will be searched independently in Wikimedia Commons. Return only JSO
 
 def _search_wikimedia_videos(animal: str, limit: int = 30) -> list[dict]:
     """Search exact animal name first, then AI-generated verified-name alternatives."""
-    primary = _search_wikimedia_videos_once(animal, limit=limit)
+    try:
+        primary = _search_wikimedia_videos_once(animal, limit=limit)
+    except CommonsRateLimitError:
+        raise
     if primary:
         return primary
 
     print(
         f"Wikimedia Commons: no approved video candidates for {animal!r}; "
-        "asking AI for alternate scientific/common-name searches."
+        "asking AI for up to three alternate scientific/common-name searches."
     )
-    alternatives = _ai_commons_search_terms(animal)
+    alternatives = _ai_commons_search_terms(animal, max_terms=3)
     combined = []
     seen_ids = set()
     for term in alternatives:
+        # A rate-limit response aborts expansion immediately. Repeating more
+        # variants while Commons is throttling only makes the outage worse.
         candidates = _search_wikimedia_videos_once(term, limit=limit)
         for candidate in candidates:
             video_id = candidate.get("video_id")
@@ -741,13 +783,17 @@ def fetch_clips_for_shots(
     accepted_by_slot = {}
     rejected_pool = []
     download_serial = 0
+    # Commons returns up to 50 files per API search. Keep the unused results
+    # and distribute them across open shots instead of throwing 49 away and
+    # issuing another expensive API search for every shot.
+    candidate_pool = []
 
     def _search_and_download(
         source_slot: int,
         target_slot: int,
         round_number: int,
     ) -> dict | None:
-        """Search one fresh round-specific query and download one unique result."""
+        """Reuse cached Commons results before making another API request."""
         nonlocal download_serial
         queries = _shot_search_queries(shots[source_slot])
         query_index = min(round_number - 1, len(queries) - 1)
@@ -756,15 +802,48 @@ def fetch_clips_for_shots(
         query = queries[query_index]
         query_key = query.casefold()
         if query_key in searched_queries[source_slot]:
+            query = ""
+
+        def _take_from_pool(search_query: str) -> dict | None:
+            nonlocal download_serial
+            for candidate in candidate_pool:
+                video_id = candidate.get("video_id")
+                if not video_id or video_id in used_ids:
+                    continue
+                used_ids.add(video_id)
+                download_serial += 1
+                downloaded = _download_round_candidate(
+                    candidate, out_path, round_number, download_serial
+                )
+                if not downloaded:
+                    continue
+                downloaded["slot_index"] = target_slot
+                downloaded["animal"] = str(shots[target_slot]["animal"]).strip()
+                downloaded["shot"] = shots[target_slot]
+                downloaded["search_query"] = search_query or candidate.get("title", "")
+                return downloaded
+            return None
+
+        # First consume files already returned by previous Commons searches.
+        downloaded = _take_from_pool(query)
+        if downloaded:
+            return downloaded
+
+        if not query:
             return None
         searched_queries[source_slot].add(query_key)
-
         print(
             f"Wikimedia Commons round {round_number} search for shot "
             f"{source_slot + 1}: {query!r}"
         )
         try:
             candidates = _search_wikimedia_videos(query, limit=50)
+        except CommonsRateLimitError as exc:
+            print(
+                f"WARNING: Commons rate limit reached for shot {source_slot + 1}; "
+                f"stopping further API searches this run: {exc}"
+            )
+            raise
         except Exception as exc:
             print(
                 f"WARNING: Commons query failed for shot {source_slot + 1} "
@@ -772,23 +851,12 @@ def fetch_clips_for_shots(
             )
             return None
 
-        for candidate in candidates:
-            video_id = candidate.get("video_id")
-            if not video_id or video_id in used_ids:
-                continue
-            used_ids.add(video_id)
-            download_serial += 1
-            downloaded = _download_round_candidate(
-                candidate, out_path, round_number, download_serial
-            )
-            if not downloaded:
-                continue
-            downloaded["slot_index"] = target_slot
-            downloaded["animal"] = str(shots[target_slot]["animal"]).strip()
-            downloaded["shot"] = shots[target_slot]
-            downloaded["search_query"] = query
-            return downloaded
-        return None
+        known_ids = {item.get("video_id") for item in candidate_pool}
+        candidate_pool.extend(
+            item for item in candidates
+            if item.get("video_id") and item.get("video_id") not in known_ids
+        )
+        return _take_from_pool(query)
 
     for round_number in range(1, 4):
         missing_slots = [
@@ -810,11 +878,15 @@ def fetch_clips_for_shots(
         for slot_index in missing_slots:
             if len(round_candidates) >= needed:
                 break
-            candidate = _search_and_download(
-                slot_index,
-                slot_index,
-                round_number,
-            )
+            try:
+                candidate = _search_and_download(
+                    slot_index,
+                    slot_index,
+                    round_number,
+                )
+            except CommonsRateLimitError:
+                # Do not keep hammering a service that has explicitly throttled us.
+                break
             if candidate:
                 round_candidates.append(candidate)
                 assigned_slots.add(slot_index)
@@ -830,11 +902,14 @@ def fetch_clips_for_shots(
                 break
             candidate = None
             for source_slot in range(len(shots)):
-                candidate = _search_and_download(
-                    source_slot,
-                    target_slot,
-                    round_number,
-                )
+                try:
+                    candidate = _search_and_download(
+                        source_slot,
+                        target_slot,
+                        round_number,
+                    )
+                except CommonsRateLimitError:
+                    break
                 if candidate:
                     break
             if not candidate:
