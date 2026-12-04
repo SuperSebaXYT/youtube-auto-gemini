@@ -533,62 +533,398 @@ def _download_verified_commons_clips(
     return selected_paths, selected_credits
 
 
+def _shot_search_queries(shot: dict) -> list[str]:
+    """Build ordered Commons queries from the AI visual plan, then safe fallbacks."""
+    animal = str(shot.get("animal") or "").strip()
+    values = [
+        shot.get("search_query"),
+        f"{animal} {shot.get('action', '')}".strip(),
+        f"{animal} {shot.get('visual', '')}".strip(),
+        animal,
+    ]
+    queries = []
+    seen = set()
+    for value in values:
+        query = re.sub(r"\s+", " ", str(value or "")).strip()
+        key = query.casefold()
+        if query and key not in seen:
+            seen.add(key)
+            queries.append(query)
+    return queries
+
+
+def _download_round_candidate(
+    candidate: dict,
+    out_path: Path,
+    round_number: int,
+    serial: int,
+) -> dict | None:
+    """Download one already license-filtered Commons candidate."""
+    extension = Path(urlparse(candidate["media_url"]).path).suffix.lower()
+    if extension not in COMMONS_VIDEO_EXTENSIONS:
+        extension = ".video"
+    candidate_path = out_path / (
+        f"commons_round_{round_number}_candidate_{serial:03d}{extension}"
+    )
+    if not _download_wikimedia_video(candidate, candidate_path):
+        return None
+    return {
+        "candidate": candidate,
+        "path": candidate_path,
+        "video_id": candidate.get("video_id"),
+    }
+
+
+def _rank_rejected_clips_with_qwen(
+    rejected_pool: list[dict],
+    needed: int,
+) -> list[int]:
+    """
+    Ask Qwen to rank rejected clips by editing usefulness only.
+    Visual QA has already made the animal-identity decision; this is not repeated.
+    Returns zero-based indices into rejected_pool, best first.
+    """
+    from src.freeinference_client import generate_vision
+
+    if needed <= 0 or not rejected_pool:
+        return []
+
+    image_payload = []
+    usable_indices = []
+    for pool_index, item in enumerate(rejected_pool):
+        try:
+            frame_dir = item["path"].parent / f"qwen_review_{pool_index:03d}"
+            frames = _extract_audit_frames(item["path"], frame_dir)
+            if not frames:
+                continue
+            usable_indices.append(pool_index)
+            image_payload.extend(
+                (frame_path.read_bytes(), "image/jpeg")
+                for frame_path in frames
+            )
+        except Exception as exc:
+            print(
+                f"WARNING: Qwen final selection could not inspect rejected clip "
+                f"{pool_index + 1}: {exc}"
+            )
+
+    if not usable_indices:
+        return []
+
+    labels = "\n".join(
+        f"Clip {position + 1}: three consecutive sample frames."
+        for position in range(len(usable_indices))
+    )
+    prompt = f"""
+You are the FINAL FOOTAGE USABILITY RANKER for a wildlife video.
+The earlier Visual QA has already made its pass/reject decision. Do not repeat,
+challenge, or infer that decision. Do not check animal identity, species, or
+whether a clip matches the topic. That is not your task.
+
+Your only task is to rank the supplied rejected clips by how useful they would
+be in the finished edit, based on visible footage quality:
+- subject visibility and framing,
+- sharpness and image clarity,
+- exposure and absence of severe obstruction,
+- usable movement and visual interest,
+- composition and variety compared with other candidates.
+
+Each clip is represented by exactly three frames, in the order listed below.
+{labels}
+
+Rank EVERY supplied clip from best to worst. Do not omit any index.
+Return only valid JSON in this exact shape:
+{{"ranking":[1,2,3]}}
+Use one-based clip numbers. The list must contain every supplied clip exactly once.
+"""
+
+    try:
+        response = generate_vision(prompt, image_payload)
+        payload_text = (getattr(response, "text", None) or "").strip()
+        match = re.search(r"\{.*\}", payload_text, re.S)
+        if not match:
+            raise ValueError(f"Qwen returned no JSON ranking: {payload_text[:300]}")
+        payload = json.loads(match.group(0))
+        ranking = payload.get("ranking") if isinstance(payload, dict) else None
+        if not isinstance(ranking, list):
+            raise ValueError("Qwen ranking is not a list.")
+
+        normalized = []
+        for value in ranking:
+            try:
+                index = int(value) - 1
+            except (TypeError, ValueError):
+                continue
+            if 0 <= index < len(usable_indices) and index not in normalized:
+                normalized.append(index)
+
+        if len(normalized) != len(usable_indices):
+            raise ValueError(
+                f"Qwen ranked {len(normalized)}/{len(usable_indices)} usable clips."
+            )
+
+        ranked_pool_indices = [usable_indices[index] for index in normalized]
+        chosen = ranked_pool_indices[:min(needed, len(ranked_pool_indices))]
+        print(
+            f"Qwen final footage ranking: reviewed {len(usable_indices)} rejected "
+            f"clip(s), selected {len(chosen)} of {needed} needed."
+        )
+        return chosen
+    except Exception as exc:
+        print(
+            f"WARNING: Qwen final rejected-pool selection failed; "
+            f"no rejected clips will be promoted: {exc}"
+        )
+        return []
+
+
 def fetch_clips_for_shots(
     shots: list,
     out_dir: str,
     orientation: str = "portrait",
 ) -> list:
-    """Fetch exactly one visually verified Wikimedia Commons clip per narration shot."""
+    """
+    Source up to 15 verified Commons clips in three global rounds:
+    15 candidates, then the remaining count, then the remaining count.
+    Rejected clips are retained for one final Qwen usability ranking.
+    """
     if not shots:
         raise RuntimeError("Visual Director returned an empty shot list.")
 
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
 
-    downloaded = []
-    used_ids = set()
-    credits_by_slot = {}
-
-    for index, shot in enumerate(shots):
-        if not isinstance(shot, dict):
-            raise RuntimeError(f"Visual shot {index + 1} is not a JSON object.")
-
-        animal = str(shot.get("animal", "")).strip()
-        if not animal:
-            raise RuntimeError(f"Visual shot {index + 1} is missing its target animal.")
-
+    for index in range(len(shots)):
         destination = out_path / f"clip_{index:02d}.mp4"
         if destination.exists() and destination.stat().st_size > 10000:
             raise RuntimeError(
                 f"Refusing to reuse an unverified pre-existing clip for shot {index + 1}."
             )
 
+    for index, shot in enumerate(shots):
+        if not isinstance(shot, dict):
+            raise RuntimeError(f"Visual shot {index + 1} is not a JSON object.")
+        if not str(shot.get("animal") or "").strip():
+            raise RuntimeError(f"Visual shot {index + 1} is missing its target animal.")
+
+    candidate_queues = {index: [] for index in range(len(shots))}
+    searched_queries = {index: set() for index in range(len(shots))}
+    queued_ids = set()
+    used_ids = set()
+    accepted_by_slot = {}
+    rejected_pool = []
+    download_serial = 0
+
+    def _fill_queue(slot_index: int) -> None:
+        """Search the next unused AI-planned query for one still-missing shot."""
+        if candidate_queues[slot_index]:
+            return
+        shot = shots[slot_index]
+        for query in _shot_search_queries(shot):
+            query_key = query.casefold()
+            if query_key in searched_queries[slot_index]:
+                continue
+            searched_queries[slot_index].add(query_key)
+            print(
+                f"Wikimedia Commons search for shot {slot_index + 1}: {query!r}"
+            )
+            try:
+                found = _search_wikimedia_videos(query, limit=50)
+            except Exception as exc:
+                print(
+                    f"WARNING: Commons query failed for shot {slot_index + 1} "
+                    f"({query!r}): {exc}"
+                )
+                continue
+            for candidate in found:
+                video_id = candidate.get("video_id")
+                if not video_id or video_id in queued_ids or video_id in used_ids:
+                    continue
+                queued_ids.add(video_id)
+                candidate_queues[slot_index].append(candidate)
+            if candidate_queues[slot_index]:
+                return
+
+    def _take_candidate(slot_index: int, round_number: int) -> dict | None:
+        """Take and download the next unique candidate for a slot."""
+        nonlocal download_serial
+        _fill_queue(slot_index)
+        while candidate_queues[slot_index]:
+            candidate = candidate_queues[slot_index].pop(0)
+            video_id = candidate.get("video_id")
+            if not video_id or video_id in used_ids:
+                continue
+            used_ids.add(video_id)
+            download_serial += 1
+            downloaded = _download_round_candidate(
+                candidate, out_path, round_number, download_serial
+            )
+            if downloaded:
+                downloaded["slot_index"] = slot_index
+                downloaded["animal"] = str(shots[slot_index]["animal"]).strip()
+                downloaded["shot"] = shots[slot_index]
+                downloaded["search_query"] = candidate.get(
+                    "search_query"
+                ) or str(shots[slot_index].get("search_query") or "")
+                return downloaded
+        return None
+
+    def _take_spill_candidate(
+        missing_slots: list[int],
+        round_number: int,
+    ) -> dict | None:
+        """Use another query's unused result if a particular shot has no result."""
+        for source_slot in range(len(shots)):
+            if source_slot in missing_slots:
+                result = _take_candidate(source_slot, round_number)
+                if result:
+                    result["slot_index"] = missing_slots[0]
+                    result["animal"] = str(shots[missing_slots[0]]["animal"]).strip()
+                    result["shot"] = shots[missing_slots[0]]
+                    return result
+        return None
+
+    for round_number in range(1, 4):
+        missing_slots = [
+            index for index in range(len(shots))
+            if index not in accepted_by_slot
+        ]
+        needed = len(missing_slots)
+        if needed == 0:
+            break
+
         print(
-            f"Wikimedia Commons shot {index + 1}/{len(shots)}: "
-            f"target_animal={animal!r}; source=Wikimedia Commons only."
+            f"WIKIMEDIA ROUND {round_number}/3: searching for exactly "
+            f"{needed} additional candidate clip(s); "
+            f"{len(accepted_by_slot)}/{len(shots)} already accepted."
         )
-        paths, credits = _download_verified_commons_clips(
-            query=animal,
-            target_animal=animal,
-            out_path=out_path,
-            slot_index=index,
-            count=1,
-            strict_species=True,
-            used_ids=used_ids,
+
+        round_candidates = []
+        for slot_index in missing_slots:
+            if len(round_candidates) >= needed:
+                break
+            candidate = _take_candidate(slot_index, round_number)
+            if candidate:
+                round_candidates.append(candidate)
+
+        while len(round_candidates) < needed:
+            candidate = _take_spill_candidate(missing_slots, round_number)
+            if not candidate:
+                break
+            round_candidates.append(candidate)
+
+        print(
+            f"WIKIMEDIA ROUND {round_number}: downloaded "
+            f"{len(round_candidates)}/{needed} new candidate clip(s)."
         )
-        if not paths:
-            raise RuntimeError(
-                f"Wikimedia Commons could not provide a visually verified clip "
-                f"for shot {index + 1} ({animal}). Upload blocked; no alternate source is allowed."
+
+        if not round_candidates:
+            print(
+                f"WIKIMEDIA ROUND {round_number}: no new candidates available; "
+                "continuing to the next round."
+            )
+            continue
+
+        # All Cosmic Curious shots use the same target animal. Keep the
+        # three-clip Visual QA batch limit and retain every rejected file.
+        for batch_start in range(0, len(round_candidates), 3):
+            batch = round_candidates[batch_start:batch_start + 3]
+            try:
+                verdicts = _verify_clip_batch_matches_shot(
+                    [item["path"] for item in batch],
+                    animal=batch[0]["animal"],
+                    strict_species=True,
+                )
+                if len(verdicts) != len(batch):
+                    raise RuntimeError(
+                        "Visual QA returned a different number of verdicts than clips."
+                    )
+            except Exception as exc:
+                print(
+                    f"WARNING: Visual QA failed for round {round_number} batch; "
+                    f"these clips are not accepted and the next round will continue: {exc}"
+                )
+                for item in batch:
+                    item["path"].unlink(missing_ok=True)
+                continue
+
+            for item, (passed, reason) in zip(batch, verdicts):
+                if passed:
+                    accepted_by_slot[item["slot_index"]] = item
+                    print(
+                        f"Wikimedia Commons Visual QA MATCH: "
+                        f"{item['candidate']['title']}; {reason}."
+                    )
+                else:
+                    rejected_pool.append(item)
+                    print(
+                        f"Wikimedia Commons Visual QA REJECTED and pooled: "
+                        f"{item['candidate']['title']}; {reason}."
+                    )
+
+        print(
+            f"WIKIMEDIA ROUND {round_number} COMPLETE: "
+            f"{len(accepted_by_slot)}/{len(shots)} accepted; "
+            f"{len(rejected_pool)} in shared rejected pool."
+        )
+
+    missing_slots = [
+        index for index in range(len(shots))
+        if index not in accepted_by_slot
+    ]
+    if missing_slots and rejected_pool:
+        chosen_indices = _rank_rejected_clips_with_qwen(
+            rejected_pool,
+            needed=len(missing_slots),
+        )
+        for slot_index, pool_index in zip(missing_slots, chosen_indices):
+            accepted_by_slot[slot_index] = rejected_pool[pool_index]
+            print(
+                f"Qwen selected rejected-pool clip for final slot {slot_index + 1}: "
+                f"{rejected_pool[pool_index]['candidate']['title']}."
             )
 
-        downloaded.extend(paths)
-        credits_by_slot[index] = credits[0]
-        print(f"Wikimedia Commons progress: {len(downloaded)}/{len(shots)} verified clips.")
+    # Return every usable clip if the source cannot supply all 15. The
+    # sourcing stage fails only when it has zero usable clips in total.
+    selected_items = [
+        accepted_by_slot[index]
+        for index in range(len(shots))
+        if index in accepted_by_slot
+    ]
+    if not selected_items:
+        raise RuntimeError(
+            "Wikimedia Commons sourcing produced zero usable clips after all "
+            "three rounds and the final Qwen rejected-pool ranking."
+        )
+
+    downloaded = []
+    credits_by_slot = {}
+    for output_index, item in enumerate(selected_items):
+        destination = out_path / f"clip_{output_index:02d}.mp4"
+        source_path = item["path"]
+        if source_path != destination:
+            source_path.replace(destination)
+        downloaded.append(str(destination))
+        credits_by_slot[output_index] = item["candidate"]["credit"]
+
+    selected_paths = {Path(path).resolve() for path in downloaded}
+    for item in rejected_pool:
+        path = item["path"]
+        if path.exists() and path.resolve() not in selected_paths:
+            path.unlink(missing_ok=True)
+
+    # Remove any downloaded-but-unselected files left after QA errors or
+    # candidate ranking, without touching the final clip_XX.mp4 outputs.
+    for path in out_path.glob("commons_round_*_candidate_*"):
+        if path.is_file():
+            path.unlink(missing_ok=True)
 
     _save_source_credits(out_path, credits_by_slot)
+    print(
+        f"Wikimedia Commons sourcing complete: {len(downloaded)}/{len(shots)} "
+        "usable clips. The pipeline continues unless the count is zero."
+    )
     return downloaded
-
 
 def fetch_clips_for_topic(
     topic: str,
