@@ -16,6 +16,7 @@ COMMONS_VIDEO_EXTENSIONS = {".webm", ".ogv", ".ogg", ".mp4", ".m4v", ".mov", ".a
 COMMONS_MAX_DOWNLOAD_BYTES = 250 * 1024 * 1024
 COMMONS_MIN_REQUEST_INTERVAL = 1.0
 _COMMONS_LAST_REQUEST_AT = 0.0
+_COMMONS_RATE_LIMITED = False
 
 
 class CommonsRateLimitError(RuntimeError):
@@ -24,7 +25,11 @@ class CommonsRateLimitError(RuntimeError):
 
 def _commons_api_get(params: dict):
     """Make paced Commons API requests and respect bounded HTTP 429 backoff."""
-    global _COMMONS_LAST_REQUEST_AT
+    global _COMMONS_LAST_REQUEST_AT, _COMMONS_RATE_LIMITED
+    if _COMMONS_RATE_LIMITED:
+        raise CommonsRateLimitError(
+            "Commons rate limit was already reached in this process; skipping further API calls."
+        )
     for attempt in range(4):
         elapsed = time.monotonic() - _COMMONS_LAST_REQUEST_AT
         if elapsed < COMMONS_MIN_REQUEST_INTERVAL:
@@ -50,6 +55,7 @@ def _commons_api_get(params: dict):
             wait_seconds = 5 * (2 ** attempt)
         wait_seconds = max(2.0, min(wait_seconds, 60.0))
         if attempt == 3:
+            _COMMONS_RATE_LIMITED = True
             raise CommonsRateLimitError(
                 f"Wikimedia Commons returned HTTP 429 after 4 attempts; "
                 f"last retry delay was {wait_seconds:.0f}s."
