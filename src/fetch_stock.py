@@ -876,13 +876,17 @@ def fetch_clips_for_shots(
                 continue
 
             for item, (passed, reason) in zip(batch, verdicts):
+                item["visual_qa_status"] = "MATCH" if passed else "NO_MATCH"
+                item["visual_qa_reason"] = reason
                 if passed:
+                    item["final_selection"] = "visual_qa_match"
                     accepted_by_slot[item["slot_index"]] = item
                     print(
                         f"Wikimedia Commons Visual QA MATCH: "
                         f"{item['candidate']['title']}; {reason}."
                     )
                 else:
+                    item["final_selection"] = "pending_qwen_pool"
                     rejected_pool.append(item)
                     print(
                         f"Wikimedia Commons Visual QA REJECTED and pooled: "
@@ -914,6 +918,11 @@ def fetch_clips_for_shots(
                 f"{fallback_count} clips from the rejected pool as an emergency fallback."
             )
         for slot_index, pool_index in zip(missing_slots, chosen_indices):
+            rejected_pool[pool_index]["final_selection"] = (
+                "qwen_ranked_rejected_pool"
+                if len(chosen_indices) > 0
+                else "qwen_unavailable_emergency_fallback"
+            )
             accepted_by_slot[slot_index] = rejected_pool[pool_index]
             print(
                 f"Qwen selected rejected-pool clip for final slot {slot_index + 1}: "
@@ -941,7 +950,11 @@ def fetch_clips_for_shots(
         if source_path != destination:
             source_path.replace(destination)
         downloaded.append(str(destination))
-        credits_by_slot[output_index] = item["candidate"]["credit"]
+        credit_record = dict(item["candidate"]["credit"])
+        credit_record["visual_qa_status"] = item.get("visual_qa_status", "UNKNOWN")
+        credit_record["visual_qa_reason"] = item.get("visual_qa_reason", "")
+        credit_record["final_selection"] = item.get("final_selection", "unknown")
+        credits_by_slot[output_index] = credit_record
 
     selected_paths = {Path(path).resolve() for path in downloaded}
     for item in rejected_pool:
