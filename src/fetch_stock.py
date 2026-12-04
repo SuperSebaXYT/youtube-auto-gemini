@@ -739,40 +739,42 @@ def fetch_clips_for_shots(
     rejected_pool = []
     download_serial = 0
 
-    def _fill_queue(slot_index: int) -> None:
-        """Search the next unused AI-planned query for one still-missing shot."""
+    def _fill_queue(slot_index: int, round_number: int) -> None:
+        """Search one fresh AI-planned query per round when a slot queue is empty."""
         if candidate_queues[slot_index]:
             return
-        shot = shots[slot_index]
-        for query in _shot_search_queries(shot):
-            query_key = query.casefold()
-            if query_key in searched_queries[slot_index]:
-                continue
-            searched_queries[slot_index].add(query_key)
+        queries = _shot_search_queries(shots[slot_index])
+        query_index = min(round_number - 1, len(queries) - 1)
+        if query_index < 0:
+            return
+        query = queries[query_index]
+        query_key = query.casefold()
+        if query_key in searched_queries[slot_index]:
+            return
+        searched_queries[slot_index].add(query_key)
+        print(
+            f"Wikimedia Commons round {round_number} search for shot "
+            f"{slot_index + 1}: {query!r}"
+        )
+        try:
+            found = _search_wikimedia_videos(query, limit=50)
+        except Exception as exc:
             print(
-                f"Wikimedia Commons search for shot {slot_index + 1}: {query!r}"
+                f"WARNING: Commons query failed for shot {slot_index + 1} "
+                f"({query!r}): {exc}"
             )
-            try:
-                found = _search_wikimedia_videos(query, limit=50)
-            except Exception as exc:
-                print(
-                    f"WARNING: Commons query failed for shot {slot_index + 1} "
-                    f"({query!r}): {exc}"
-                )
+            return
+        for candidate in found:
+            video_id = candidate.get("video_id")
+            if not video_id or video_id in queued_ids or video_id in used_ids:
                 continue
-            for candidate in found:
-                video_id = candidate.get("video_id")
-                if not video_id or video_id in queued_ids or video_id in used_ids:
-                    continue
-                queued_ids.add(video_id)
-                candidate_queues[slot_index].append(candidate)
-            if candidate_queues[slot_index]:
-                return
+            queued_ids.add(video_id)
+            candidate_queues[slot_index].append(candidate)
 
     def _take_candidate(slot_index: int, round_number: int) -> dict | None:
         """Take and download the next unique candidate for a slot."""
         nonlocal download_serial
-        _fill_queue(slot_index)
+        _fill_queue(slot_index, round_number)
         while candidate_queues[slot_index]:
             candidate = candidate_queues[slot_index].pop(0)
             video_id = candidate.get("video_id")
