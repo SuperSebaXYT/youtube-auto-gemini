@@ -311,6 +311,119 @@ RANDOM DISCOVERY CATEGORIES:
     return queries[:count]
 
 
+
+def rank_queries(queries, winner_context, used_topics, used_species, top_n=10):
+    """Score the generated discovery prompts and keep the ten strongest."""
+    if len(queries) < top_n:
+        raise RuntimeError(
+            f"AI Topic Query Generator produced only {len(queries)} prompts; "
+            f"{top_n} are required for query ranking."
+        )
+
+    packed = "\\n\\n".join(
+        f"INDEX: {i}\\nSOURCE: {item['source']}\\n"
+        f"QUERY: {item['query']}\\nDIRECTION: {item.get('direction', '')}"
+        for i, item in enumerate(queries, 1)
+    )
+    result = run_json_batch(
+        "AI Topic Query QA",
+        "Rank generated research prompts by their ability to produce high-performing, original animal Shorts topics.",
+        f"""
+Evaluate EVERY generated query and rank the ten strongest prompts.
+These are research instructions, NOT finished video topics.
+
+Use the real Winner Hunter / Analytics evidence as the primary strategic
+signal: favor viewer promises, subject angles, and content patterns that
+performed well, while avoiding patterns associated with weak performers.
+Do not simply repeat winning titles or facts. Each selected query must lead
+to a NEW topic and a distinct factual angle. Preserve some discovery
+diversity when scores are close.
+
+Score each query from 1-10 on:
+analytics_fit, curiosity, novelty, specificity, visual_potential,
+factual_potential, and diversity.
+
+Reject only queries that are off-niche, duplicates, vague, misleading,
+or unlikely to produce a verifiable species-specific animal fact.
+Return exactly one result for every input index, including rejected ones.
+
+Return ONLY:
+{{"results":[{{"index":1,"verdict":"PASS" or "REJECT",
+"analytics_fit":1,"curiosity":1,"novelty":1,"specificity":1,
+"visual_potential":1,"factual_potential":1,"diversity":1,
+"score":1,"reason":"short"}}]}}
+
+WINNER HUNTER / ANALYTICS:
+{winner_context or "(unavailable)"}
+USED TOPICS:
+{chr(10).join('- ' + str(x) for x in used_topics[-150:]) or "(none)"}
+ALL-TIME USED SPECIES:
+{chr(10).join('- ' + str(x) for x in used_species) or "(none)"}
+GENERATED QUERIES:
+{packed}
+""",
+        "Return a complete evaluation for every query index.",
+        max_output_tokens=5000,
+    )
+    raw = result.get("results", []) if isinstance(result, dict) else []
+    by_index = {
+        int(item["index"]): item
+        for item in raw
+        if isinstance(item, dict) and str(item.get("index", "")).isdigit()
+    }
+    if len(by_index) != len(queries):
+        raise RuntimeError(
+            "AI Topic Query QA evaluated "
+            f"{len(by_index)}/{len(queries)} queries."
+        )
+
+    weights = {
+        "analytics_fit": 0.25,
+        "curiosity": 0.20,
+        "novelty": 0.15,
+        "specificity": 0.10,
+        "visual_potential": 0.10,
+        "factual_potential": 0.10,
+        "diversity": 0.10,
+    }
+    ranked = []
+    for index, query in enumerate(queries, 1):
+        review = by_index[index]
+        if str(review.get("verdict", "")).upper() != "PASS":
+            continue
+        metrics = {}
+        for key in weights:
+            try:
+                metrics[key] = max(1.0, min(10.0, float(review.get(key, 1))))
+            except (TypeError, ValueError):
+                metrics[key] = 1.0
+        score = sum(metrics[key] * weight for key, weight in weights.items())
+        ranked.append({
+            **query,
+            "query_score": round(score, 2),
+            "query_metrics": metrics,
+            "query_reason": _clean(review.get("reason"), 180),
+        })
+
+    ranked.sort(key=lambda item: item["query_score"], reverse=True)
+    if len(ranked) < top_n:
+        raise RuntimeError(
+            f"AI Topic Query QA approved only {len(ranked)} queries; "
+            f"{top_n} are required."
+        )
+
+    selected = ranked[:top_n]
+    print(
+        f"AI Topic Query QA: evaluated {len(queries)} prompts; "
+        f"selected the top {len(selected)}."
+    )
+    for rank, item in enumerate(selected, 1):
+        print(
+            f"  Query #{rank} | score={item['query_score']:.2f} | "
+            f"{item['query'][:180]}"
+        )
+    return selected
+
 def generate_actual_topics(config, queries, used_topics, used_species, count=30):
     query_text = "\n".join(
         f"[{x['source'].upper()}] {x['query']}" for x in queries
@@ -403,9 +516,26 @@ def build_topic_candidates(config, signals, used_topics, used_species, winner_co
     print(f"Topic Search: {len(directions)} directions found.")
     approved = topic_search_qa(directions, winner_context, used_topics, used_species)
     print(f"Topic Search QA: evaluated all {len(directions)}; {len(approved)} passed.")
-    queries = generate_queries(approved)
+    generated_queries = generate_queries(approved, count=30, random_count=8)
+    random_generated = sum(
+        x["source"] == "random_discovery" for x in generated_queries
+    )
+    print(
+        f"AI Query Generation: {len(generated_queries)} prompts created, "
+        f"{random_generated} random-discovery prompts."
+    )
+    queries = rank_queries(
+        generated_queries,
+        winner_context,
+        used_topics,
+        used_species,
+        top_n=10,
+    )
     random_queries = sum(x["source"] == "random_discovery" for x in queries)
-    print(f"AI Query Generation: {len(queries)} prompts, {random_queries} random.")
+    print(
+        f"AI Topic Query QA: {len(queries)} best prompts selected "
+        f"({random_queries} random-discovery)."
+    )
     candidates = generate_actual_topics(
         config, queries, used_topics, used_species, count
     )
@@ -417,6 +547,7 @@ def build_topic_candidates(config, signals, used_topics, used_species, winner_co
     metadata = {
         "direction_count": len(directions),
         "approved_direction_count": len(approved),
+        "generated_query_count": len(generated_queries),
         "query_count": len(queries),
         "random_query_count": random_queries,
         "candidate_count": len(candidates),
