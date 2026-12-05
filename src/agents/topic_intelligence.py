@@ -518,7 +518,9 @@ def build_topic_candidates(config, signals, used_topics, used_species, winner_co
     print(f"Topic Search: {len(directions)} directions found.")
     approved = topic_search_qa(directions, winner_context, used_topics, used_species)
     print(f"Topic Search QA: evaluated all {len(directions)}; {len(approved)} passed.")
-    generated_queries = generate_queries(\n        approved, count=30, random_count=8, winner_context=winner_context\n    )
+    generated_queries = generate_queries(
+        approved, count=30, random_count=8, winner_context=winner_context
+    )
     random_generated = sum(
         x["source"] == "random_discovery" for x in generated_queries
     )
