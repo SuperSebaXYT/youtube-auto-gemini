@@ -50,7 +50,7 @@ def _load_todays_report(channel_id: str) -> dict:
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             return {}
-        if channel_id == "cosmic_curious" and data.get("topic_intelligence_version") != 1:
+        if channel_id == "cosmic_curious" and data.get("topic_intelligence_version") != 2:
             print("Daily Brain: stale report format detected; rebuilding Topic Intelligence.")
             return {}
         return data
@@ -144,7 +144,11 @@ def _load_channel_topic_history(channel_id: str) -> list[str]:
             topics.extend(
                 str(item.get("topic", "")).strip()
                 for item in records
-                if isinstance(item, dict) and str(item.get("topic", "")).strip()
+                if (
+                    isinstance(item, dict)
+                    and str(item.get("topic", "")).strip()
+                    and str(item.get("status", "")).casefold() != "brain_winner"
+                )
             )
     except (OSError, json.JSONDecodeError):
         pass
@@ -244,7 +248,7 @@ def get_daily_brain_topic(
     progress = _load_progress(
         progress_path,
         day,
-        topic_intelligence_version=1 if channel_id == "cosmic_curious" else None,
+        topic_intelligence_version=2 if channel_id == "cosmic_curious" else None,
     )
 
     # Exclude topics consumed today AND topics already used/saved anywhere
