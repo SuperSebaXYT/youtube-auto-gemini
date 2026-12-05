@@ -286,7 +286,7 @@ def run_daily_brain(channel_id: str) -> dict:
     editorial = select_winners(
         science_pass,
         config,
-        count=9,
+        count=1,
         performance_summary=performance_context,
     )
 
