@@ -4,6 +4,7 @@ from unittest.mock import patch
 from src.agents.topic_intelligence import (
     generate_actual_topics,
     generate_queries,
+    rank_queries,
     topic_search_qa,
 )
 
@@ -53,6 +54,45 @@ class TopicIntelligenceTests(unittest.TestCase):
         self.assertEqual(mocked.call_count, 1)
         self.assertIn("Deep sea adaptations", mocked.call_args.args[2])
         self.assertIn("Bird navigation", mocked.call_args.args[2])
+
+    def test_query_qa_ranks_all_prompts_and_returns_top_ten(self):
+        queries = [
+            {"query": f"Research prompt {index}", "source": "direction"}
+            for index in range(12)
+        ]
+        response = {
+            "results": [
+                {
+                    "index": index,
+                    "verdict": "PASS",
+                    "analytics_fit": index,
+                    "curiosity": index,
+                    "novelty": index,
+                    "specificity": index,
+                    "visual_potential": index,
+                    "factual_potential": index,
+                    "diversity": index,
+                    "reason": f"score {index}",
+                }
+                for index in range(1, 13)
+            ]
+        }
+        with patch(
+            "src.agents.topic_intelligence.run_json_batch",
+            return_value=response,
+        ) as mocked:
+            selected = rank_queries(
+                queries,
+                "Winner Hunter performance evidence",
+                [],
+                [],
+                top_n=10,
+            )
+
+        self.assertEqual(len(selected), 10)
+        self.assertEqual(selected[0]["query"], "Research prompt 12")
+        self.assertEqual(selected[-1]["query"], "Research prompt 3")
+        self.assertIn("Winner Hunter performance evidence", mocked.call_args.args[2])
 
     def test_topic_generation_filters_used_and_repeated_species(self):
         response = {
