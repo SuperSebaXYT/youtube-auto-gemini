@@ -320,9 +320,9 @@ def rank_queries(queries, winner_context, used_topics, used_species, top_n=10):
             f"{top_n} are required for query ranking."
         )
 
-    packed = "\\n\\n".join(
-        f"INDEX: {i}\\nSOURCE: {item['source']}\\n"
-        f"QUERY: {item['query']}\\nDIRECTION: {item.get('direction', '')}"
+    packed = "\n\n".join(
+        f"INDEX: {i}\nSOURCE: {item['source']}\n"
+        f"QUERY: {item['query']}\nDIRECTION: {item.get('direction', '')}"
         for i, item in enumerate(queries, 1)
     )
     result = run_json_batch(
