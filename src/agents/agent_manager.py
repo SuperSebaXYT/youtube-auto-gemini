@@ -103,7 +103,11 @@ def run_daily_brain(channel_id: str) -> dict:
     previous.extend(
         str(x.get("topic"))
         for x in memory.get("topics", [])
-        if isinstance(x, dict) and x.get("topic")
+        if (
+            isinstance(x, dict)
+            and x.get("topic")
+            and str(x.get("status", "")).casefold() != "brain_winner"
+        )
     )
 
     previous = list(dict.fromkeys(previous))
@@ -320,7 +324,27 @@ def run_daily_brain(channel_id: str) -> dict:
         enriched["scientific_name"] = source.get("scientific_name", "")
         enriched["source"] = source.get("source", "direction")
         enriched_winners.append(enriched)
-    winners = enriched_winners
+    # The ranking model can occasionally repeat a candidate. Keep only
+    # distinct topics so Daily Brain never cycles through duplicate ranks.
+    unique_winners = []
+    seen_winner_topics = []
+    for item in enriched_winners:
+        topic = str(item.get("topic", "")).strip()
+        normalized = " ".join(topic.casefold().split())
+        if not normalized:
+            continue
+        if any(
+            normalized == " ".join(old.casefold().split())
+            or SequenceMatcher(
+                None, normalized, " ".join(old.casefold().split())
+            ).ratio() >= 0.94
+            for old in seen_winner_topics
+        ):
+            print(f"Winner Hunter: removing duplicate ranked result: {topic}")
+            continue
+        unique_winners.append(item)
+        seen_winner_topics.append(topic)
+    winners = unique_winners
     if not winners:
         raise RuntimeError(
             "Winner Hunter returned no topic that exactly matches an "
@@ -355,7 +379,7 @@ def run_daily_brain(channel_id: str) -> dict:
 
     report = {
         "channel_id": channel_id,
-        "topic_intelligence_version": 1,
+        "topic_intelligence_version": 2,
         "generated_at": generated_at,
         "signal_count": len(signals),
         "topic_search": discovery,
