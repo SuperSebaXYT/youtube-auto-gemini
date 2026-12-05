@@ -178,7 +178,7 @@ DIRECTIONS:
     return approved[:8]
 
 
-def generate_queries(selected_directions, count=24, random_count=8):
+def generate_queries(selected_directions, count=24, random_count=8, winner_context=None):
     categories = random.SystemRandom().sample(
         list(RANDOM_DISCOVERY_CATEGORIES),
         k=min(random_count, len(RANDOM_DISCOVERY_CATEGORIES)),
@@ -202,6 +202,8 @@ verifiable behavior, adaptation or mechanism.
 Return ONLY {{"queries":[{{"query":"...","source":"direction" or
 "random_discovery","direction":"..."}}]}}
 
+WINNER HUNTER / ANALYTICS — USE THIS AS THE PRIMARY STRATEGIC INPUT:
+{winner_context or "(unavailable)"}
 APPROVED DIRECTIONS:
 {direction_text}
 RANDOM DISCOVERY CATEGORIES:
@@ -432,7 +434,7 @@ def generate_actual_topics(config, queries, used_topics, used_species, count=30)
         "AI Topic Generation",
         "Generate specific, accurate, high-retention animal and wildlife Shorts topics.",
         f"""
-Generate up to {count} concrete topics from the FULL prompt pool. Include
+Generate up to {count} concrete topics using ONLY the selected top-ten prompts below. Include
 both direction-based and random-discovery prompts; aim for at least one
 third of topics to come from random discovery.
 
@@ -516,7 +518,7 @@ def build_topic_candidates(config, signals, used_topics, used_species, winner_co
     print(f"Topic Search: {len(directions)} directions found.")
     approved = topic_search_qa(directions, winner_context, used_topics, used_species)
     print(f"Topic Search QA: evaluated all {len(directions)}; {len(approved)} passed.")
-    generated_queries = generate_queries(approved, count=30, random_count=8)
+    generated_queries = generate_queries(\n        approved, count=30, random_count=8, winner_context=winner_context\n    )
     random_generated = sum(
         x["source"] == "random_discovery" for x in generated_queries
     )
