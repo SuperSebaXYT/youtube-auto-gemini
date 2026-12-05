@@ -451,7 +451,7 @@ def run_daily_brain(channel_id: str) -> dict:
     print("\n" + "=" * 70)
     print(f"WINNER: {winner}")
     print(f"BRAIN REPORT SAVED: {report_path}")
-    print("TOPIC INTELLIGENCE COMPLETE — 8 AI batch calls maximum.")
+    print("TOPIC INTELLIGENCE COMPLETE — 9 AI batch calls maximum.")
     print("=" * 70)
 
     return report
