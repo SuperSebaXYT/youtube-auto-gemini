@@ -550,6 +550,7 @@ def build_topic_candidates(config, signals, used_topics, used_species, winner_co
         "generated_query_count": len(generated_queries),
         "query_count": len(queries),
         "random_query_count": random_queries,
+        "selected_queries": queries,
         "candidate_count": len(candidates),
         "random_candidate_count": random_candidates,
         "selected_directions": approved,
