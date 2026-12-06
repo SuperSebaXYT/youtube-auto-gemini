@@ -785,6 +785,7 @@ def fetch_clips_for_shots(
     # issuing another expensive API search for every shot.
     candidate_pool = []
     commons_rate_limited = False
+    rounds_completed = 0
 
     def _search_and_download(
         source_slot: int,
@@ -927,6 +928,7 @@ def fetch_clips_for_shots(
                 f"WIKIMEDIA ROUND {round_number}: no new candidates available; "
                 "continuing to the next round."
             )
+            rounds_completed = round_number
             continue
 
         # All Cosmic Curious shots use the same target animal. Keep the
@@ -976,13 +978,21 @@ def fetch_clips_for_shots(
             f"{len(accepted_by_slot)}/{len(shots)} accepted; "
             f"{len(rejected_pool)} in shared rejected pool."
         )
+        rounds_completed = round_number
 
     missing_slots = [
         index for index in range(len(shots))
         if index not in accepted_by_slot
     ]
-    if missing_slots and rejected_pool:
+    # Rejected footage is a final fallback only. Never inspect or promote it
+    # until all three sourcing rounds have fully completed.
+    if rounds_completed == 3 and missing_slots and rejected_pool:
+        print(
+            "WIKIMEDIA FINAL SELECTION: all three rounds are complete; "
+            "Qwen may now rank the rejected pool."
+        )
         qwen_fallback_used = False
+
         chosen_indices = _rank_rejected_clips_with_qwen(
             rejected_pool,
             needed=len(missing_slots),
@@ -1023,8 +1033,8 @@ def fetch_clips_for_shots(
                 "could be recovered from the current run."
             )
         raise RuntimeError(
-            "Wikimedia Commons sourcing produced zero usable clips after all "
-            "three rounds and the final Qwen rejected-pool ranking."
+            "Wikimedia Commons sourcing produced zero usable clips after "
+            f"{rounds_completed} completed round(s) and final fallback selection."
         )
 
     downloaded = []
