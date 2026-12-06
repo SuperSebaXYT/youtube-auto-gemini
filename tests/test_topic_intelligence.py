@@ -58,7 +58,7 @@ class TopicIntelligenceTests(unittest.TestCase):
     def test_query_qa_ranks_all_prompts_and_returns_top_ten(self):
         queries = [
             {"query": f"Research prompt {index}", "source": "direction"}
-            for index in range(12)
+            for index in range(1, 13)
         ]
         response = {
             "results": [
