@@ -154,7 +154,7 @@ DIRECTIONS:
         metrics = {}
         for key in metric_keys:
             try:
-                metrics[key] = max(1.0, min(10.0, float(review.get(key, 1))))
+                metrics[key] = max(1.0, float(review.get(key, 1)))
             except (TypeError, ValueError):
                 metrics[key] = 1.0
         weights = {
