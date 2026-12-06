@@ -396,7 +396,7 @@ GENERATED QUERIES:
         metrics = {}
         for key in weights:
             try:
-                metrics[key] = max(1.0, min(10.0, float(review.get(key, 1))))
+                metrics[key] = max(1.0, float(review.get(key, 1)))
             except (TypeError, ValueError):
                 metrics[key] = 1.0
         score = sum(metrics[key] * weight for key, weight in weights.items())
