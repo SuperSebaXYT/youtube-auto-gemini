@@ -403,11 +403,21 @@ GENERATED QUERIES:
         ranked.append({
             **query,
             "query_score": round(score, 2),
+            "_unrounded_query_score": score,
             "query_metrics": metrics,
             "query_reason": _clean(review.get("reason"), 180),
         })
 
-    ranked.sort(key=lambda item: item["query_score"], reverse=True)
+    # Rounding is display-only; sort using the full-precision weighted score.
+    ranked.sort(
+        key=lambda item: (
+            item["_unrounded_query_score"],
+            sum(item["query_metrics"].values()),
+        ),
+        reverse=True,
+    )
+    for item in ranked:
+        item.pop("_unrounded_query_score", None)
     if len(ranked) < top_n:
         raise RuntimeError(
             f"AI Topic Query QA approved only {len(ranked)} queries; "
