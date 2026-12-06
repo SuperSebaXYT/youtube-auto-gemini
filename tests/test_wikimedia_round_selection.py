@@ -26,6 +26,7 @@ class WikimediaRoundSelectionTests(unittest.TestCase):
         searched_queries = []
         qa_round_counts = {1: 0, 2: 0, 3: 0}
         qwen_calls = []
+        event_order = []
 
         def search(query, limit=50):
             searched_queries.append(query)
@@ -60,6 +61,7 @@ class WikimediaRoundSelectionTests(unittest.TestCase):
                 round_number = int(match.group(1))
                 serial = int(match.group(2))
                 qa_round_counts[round_number] += 1
+                event_order.append(f"visual_qa_round_{round_number}")
                 if round_number == 1:
                     passed = serial <= 10
                 elif round_number == 2:
@@ -70,6 +72,7 @@ class WikimediaRoundSelectionTests(unittest.TestCase):
             return verdicts
 
         def qwen_rank(pool, needed):
+            event_order.append("qwen_final_selection")
             qwen_calls.append((len(pool), needed))
             return [0, 1, 2]
 
@@ -87,6 +90,13 @@ class WikimediaRoundSelectionTests(unittest.TestCase):
             self.assertEqual(qa_round_counts, {1: 15, 2: 5, 3: 3})
             self.assertEqual(len(searched_queries), 1)  # one 50-result search is reused across slots and rounds
             self.assertEqual(qwen_calls, [(11, 3)])
+            self.assertIn("visual_qa_round_3", event_order)
+            self.assertLess(
+                event_order.index("visual_qa_round_3"),
+                event_order.index("qwen_final_selection"),
+                "Rejected-pool selection must happen only after round 3 Visual QA finishes.",
+            )
+            self.assertEqual(event_order[-1], "qwen_final_selection")
             with open(Path(temp_dir) / "source_credits.json", encoding="utf-8") as handle:
                 audit = json.load(handle)
             self.assertEqual(len(audit), 15)
