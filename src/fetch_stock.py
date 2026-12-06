@@ -256,36 +256,47 @@ The phrases will be searched independently in Wikimedia Commons. Return only JSO
 
 
 def _search_wikimedia_videos(animal: str, limit: int = 30) -> list[dict]:
-    """Search exact animal name first, then AI-generated verified-name alternatives."""
-    try:
-        primary = _search_wikimedia_videos_once(animal, limit=limit)
-    except CommonsRateLimitError:
-        raise
-    if primary:
-        return primary
+    """Search the primary species name and alternate names to build a useful pool.
+
+    A partial primary result is not proof that Commons has no more footage.
+    Expand short result sets with scientific/common-name variants and deduplicate.
+    """
+    primary = _search_wikimedia_videos_once(animal, limit=limit)
+    combined = list(primary)
+    seen_ids = {
+        str(item.get("video_id")) for item in primary if item.get("video_id")
+    }
+    if len(combined) >= limit:
+        return combined[:limit]
 
     print(
-        f"Wikimedia Commons: no approved video candidates for {animal!r}; "
-        "asking AI for up to three alternate scientific/common-name searches."
+        f"Wikimedia Commons: primary search returned {len(primary)}/{limit} "
+        f"candidate(s) for {animal!r}; expanding with alternate species names."
     )
     alternatives = _ai_commons_search_terms(animal, max_terms=3)
-    combined = []
-    seen_ids = set()
     for term in alternatives:
-        # A rate-limit response aborts expansion immediately. Repeating more
-        # variants while Commons is throttling only makes the outage worse.
-        candidates = _search_wikimedia_videos_once(term, limit=limit)
+        if len(combined) >= limit:
+            break
+        try:
+            candidates = _search_wikimedia_videos_once(
+                term, limit=max(1, limit - len(combined))
+            )
+        except CommonsRateLimitError:
+            raise
+        except Exception as exc:
+            print(f"WARNING: Commons alternate query failed for {term!r}: {exc}")
+            continue
         for candidate in candidates:
-            video_id = candidate.get("video_id")
+            video_id = str(candidate.get("video_id") or "")
             if video_id and video_id not in seen_ids:
                 seen_ids.add(video_id)
                 combined.append(candidate)
-        if len(combined) >= limit:
-            break
+                if len(combined) >= limit:
+                    break
 
     print(
-        f"Wikimedia Commons AI-expanded search: found {len(combined)} "
-        f"approved video candidate(s) for {animal!r}."
+        f"Wikimedia Commons expanded search: found {len(combined)} "
+        f"unique approved video candidate(s) for {animal!r}."
     )
     return combined[:limit]
 
