@@ -788,6 +788,7 @@ def fetch_clips_for_shots(
     # One species-level Commons search is shared by every shot in this video.
     searched_queries = set()
     used_ids = set()
+    failed_download_ids = set()
     accepted_by_slot = {}
     rejected_pool = []
     download_serial = 0
@@ -818,13 +819,21 @@ def fetch_clips_for_shots(
             nonlocal download_serial
             for candidate in candidate_pool:
                 video_id = candidate.get("video_id")
-                if not video_id or video_id in used_ids:
+                if (
+                    not video_id
+                    or video_id in used_ids
+                    or video_id in failed_download_ids
+                ):
                     continue
                 download_serial += 1
                 downloaded = _download_round_candidate(
                     candidate, out_path, round_number, download_serial
                 )
                 if not downloaded:
+                    # A failed original must not be retried for every shot and
+                    # every round. Repeating the same 429 URL caused request
+                    # storms and prevented the candidate pool from advancing.
+                    failed_download_ids.add(video_id)
                     continue
                 used_ids.add(video_id)
                 downloaded["slot_index"] = target_slot
