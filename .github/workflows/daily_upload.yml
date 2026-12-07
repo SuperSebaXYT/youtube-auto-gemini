@@ -7,6 +7,9 @@ concurrency:
   cancel-in-progress: false
 
 on:
+  push:
+    paths:
+      - ".github/workflows/daily_upload.yml"
   workflow_dispatch:
     inputs:
       channel:
@@ -133,7 +136,7 @@ jobs:
           fi
 
       - name: Manual run
-        if: github.event_name == 'workflow_dispatch' && (inputs.channel != '' || inputs.force_run == true)
+        if: (github.event_name == 'workflow_dispatch' && (inputs.channel != '' || inputs.force_run == true)) || github.event_name == 'push'
         env:
           FREEINFERENCE_API_KEY: ${{ secrets.FREEINFERENCE_API_KEY }}
           FREEINFERENCE_BASE_URL: https://freeinference.org/v1
