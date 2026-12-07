@@ -122,7 +122,38 @@ def _complete(prompt: str, *, model: str, max_output_tokens: int | None = None,
     if json_mode:
         kwargs["response_format"] = {"type": "json_object"}
 
-    response = _client().chat.completions.create(**kwargs)
+    # FreeInference occasionally drops a connection during long multi-stage
+    # runs. Retry only transient transport/server/rate-limit failures; never
+    # retry authentication, invalid-request, or other permanent 4xx errors.
+    response = None
+    for attempt in range(5):
+        try:
+            response = _client().chat.completions.create(**kwargs)
+            break
+        except Exception as exc:
+            status = getattr(exc, "status_code", None)
+            name = type(exc).__name__.casefold()
+            message = str(exc).casefold()
+            transient = (
+                status == 429
+                or (isinstance(status, int) and 500 <= status < 600)
+                or "connection" in name
+                or "timeout" in name
+                or "temporarily unavailable" in message
+                or "connection error" in message
+            )
+            if not transient or attempt == 4:
+                raise
+            delay = min(5 * (2 ** attempt), 60)
+            print(
+                f"WARNING: FreeInference transient {type(exc).__name__} "
+                f"(attempt {attempt + 1}/5); retrying in {delay}s."
+            )
+            import time
+            time.sleep(delay)
+
+    if response is None:
+        raise RuntimeError(f"FreeInference returned no response for {model}.")
     _record_usage(model, getattr(response, "usage", None))
     if not response.choices:
         raise RuntimeError(f"FreeInference returned no choices for {model}.")
