@@ -14,8 +14,9 @@ COMMONS_API_URL = "https://commons.wikimedia.org/w/api.php"
 COMMONS_USER_AGENT = "CosmicCurious/1.0 (automated wildlife video sourcing)"
 COMMONS_VIDEO_EXTENSIONS = {".webm", ".ogv", ".ogg", ".mp4", ".m4v", ".mov", ".avi"}
 COMMONS_MAX_DOWNLOAD_BYTES = 250 * 1024 * 1024
-COMMONS_MIN_REQUEST_INTERVAL = 1.0
+COMMONS_MIN_REQUEST_INTERVAL = 2.0
 _COMMONS_LAST_REQUEST_AT = 0.0
+_COMMONS_LAST_DOWNLOAD_AT = 0.0
 _COMMONS_RATE_LIMITED = False
 
 
@@ -302,7 +303,8 @@ def _search_wikimedia_videos(animal: str, limit: int = 30) -> list[dict]:
 
 
 def _download_wikimedia_video(candidate: dict, clip_path: Path) -> bool:
-    """Download one Commons original with a strict host and file-size limit."""
+    """Download one Commons original with pacing, bounded 429 retries and a size limit."""
+    global _COMMONS_LAST_DOWNLOAD_AT
     from urllib.parse import urlparse
 
     media_url = str(candidate.get("media_url") or "").strip()
@@ -313,42 +315,83 @@ def _download_wikimedia_video(candidate: dict, clip_path: Path) -> bool:
     ):
         return False
 
-    total_bytes = 0
-    try:
-        with requests.get(
-            media_url,
-            headers={"User-Agent": COMMONS_USER_AGENT},
-            stream=True,
-            timeout=(20, 120),
-        ) as response:
-            response.raise_for_status()
-            content_length = response.headers.get("Content-Length")
-            if content_length:
-                try:
-                    if int(content_length) > COMMONS_MAX_DOWNLOAD_BYTES:
-                        print("Wikimedia Commons: skipped oversized original video.")
-                        return False
-                except ValueError:
-                    pass
-
-            with open(clip_path, "wb") as output:
-                for chunk in response.iter_content(chunk_size=1024 * 256):
-                    if not chunk:
+    for attempt in range(5):
+        elapsed = time.monotonic() - _COMMONS_LAST_DOWNLOAD_AT
+        if elapsed < 3.0:
+            time.sleep(3.0 - elapsed)
+        _COMMONS_LAST_DOWNLOAD_AT = time.monotonic()
+        total_bytes = 0
+        try:
+            with requests.get(
+                media_url,
+                headers={
+                    "User-Agent": COMMONS_USER_AGENT,
+                    "Accept": "video/*,application/octet-stream;q=0.9,*/*;q=0.8",
+                    "Referer": "https://commons.wikimedia.org/",
+                },
+                stream=True,
+                timeout=(30, 180),
+            ) as response:
+                if response.status_code == 429 or response.status_code in (500, 502, 503, 504):
+                    retry_after = response.headers.get("Retry-After", "")
+                    try:
+                        wait_seconds = float(retry_after)
+                    except (TypeError, ValueError):
+                        wait_seconds = 10 * (2 ** attempt)
+                    wait_seconds = max(5.0, min(wait_seconds, 90.0))
+                    if attempt < 4:
+                        print(
+                            f"WARNING: Wikimedia Commons download returned HTTP "
+                            f"{response.status_code}; waiting {wait_seconds:.0f}s "
+                            f"before retry {attempt + 2}/5."
+                        )
+                        time.sleep(wait_seconds)
                         continue
-                    total_bytes += len(chunk)
-                    if total_bytes > COMMONS_MAX_DOWNLOAD_BYTES:
-                        raise RuntimeError("Commons video exceeds the 250 MB safety limit.")
-                    output.write(chunk)
+                    raise RuntimeError(
+                        f"Commons download remained HTTP {response.status_code} "
+                        f"after 5 attempts."
+                    )
+                response.raise_for_status()
+                content_length = response.headers.get("Content-Length")
+                if content_length:
+                    try:
+                        if int(content_length) > COMMONS_MAX_DOWNLOAD_BYTES:
+                            print("Wikimedia Commons: skipped oversized original video.")
+                            return False
+                    except ValueError:
+                        pass
 
-        if clip_path.exists() and clip_path.stat().st_size > 10000:
-            return True
-    except Exception as exc:
-        print(f"WARNING: Wikimedia Commons video download failed ({exc}).")
+                with open(clip_path, "wb") as output:
+                    for chunk in response.iter_content(chunk_size=1024 * 256):
+                        if not chunk:
+                            continue
+                        total_bytes += len(chunk)
+                        if total_bytes > COMMONS_MAX_DOWNLOAD_BYTES:
+                            raise RuntimeError("Commons video exceeds the 250 MB safety limit.")
+                        output.write(chunk)
 
-    try:
-        clip_path.unlink(missing_ok=True)
-    except OSError:
-        pass
+            if clip_path.exists() and clip_path.stat().st_size > 10000:
+                return True
+            raise RuntimeError("Commons returned an empty or incomplete video file.")
+        except Exception as exc:
+            try:
+                clip_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            retryable = isinstance(exc, requests.RequestException) or (
+                "HTTP 429" in str(exc) or "HTTP 5" in str(exc)
+            )
+            if retryable and attempt < 4:
+                wait_seconds = min(10 * (2 ** attempt), 90)
+                print(
+                    f"WARNING: Wikimedia Commons download error; waiting "
+                    f"{wait_seconds}s before retry {attempt + 2}/5: {exc}"
+                )
+                time.sleep(wait_seconds)
+                continue
+            print(f"WARNING: Wikimedia Commons video download failed ({exc}).")
+            return False
+
     return False
 
 
