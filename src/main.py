@@ -470,7 +470,10 @@ def _run_once(
             orientation = "portrait" if is_short else "landscape"
 
             if channel_id == "cosmic_curious":
-                from src.agnes_video import generate_video_clips
+                from src.agnes_video import (
+                    calculate_section_durations,
+                    generate_video_clips,
+                )
 
                 print(
                     "Cosmic Curious: generating five 12-second Agnes scenes "
@@ -499,12 +502,25 @@ def _run_once(
                 f"Downloaded {len(clip_paths)} clips"
             )
 
+            clip_durations = None
+            if channel_id == "cosmic_curious":
+                clip_durations = calculate_section_durations(
+                    script_text,
+                    str(timing_path),
+                    audio_path=str(audio_path),
+                )
+                print(
+                    "Agnes scene timing mapped to narration: "
+                    + ", ".join(f"{value:.2f}s" for value in clip_durations)
+                )
+
             assemble_video(
                 clip_paths,
                 str(audio_path),
                 str(timing_path),
                 str(output_path),
                 portrait=is_short,
+                clip_durations=clip_durations,
             )
 
             # The assembled video no longer needs the downloaded source clips.
