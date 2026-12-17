@@ -100,7 +100,7 @@ class AgnesVideoTests(unittest.TestCase):
 
         with patch.object(agnes_video, "wait_for_generation_slot"):
             with patch.object(agnes_video, "_mark_generation_request"):
-                with patch.dict("os.environ", {"AGNES_API_KEY": "test-key"}):
+                with patch.object(agnes_video, "_api_key", return_value="test-key"):
                     with patch.object(
                         agnes_video.requests, "post", return_value=FakeResponse()
                     ) as post:
