@@ -26,7 +26,7 @@ def _normalize_agnes_base_url(value: str) -> str:
 AGNES_BASE_URL = _normalize_agnes_base_url(
     os.environ.get("AGNES_BASE_URL", "https://apihub.agnes-ai.com")
 )
-GENERATION_INTERVAL_SECONDS = 60.0
+GENERATION_INTERVAL_SECONDS = 90.0
 GENERATION_STATE_PATH = Path(
     os.environ.get(
         "AGNES_RATE_LIMIT_STATE_PATH",
@@ -129,7 +129,7 @@ def _write_state(data: dict) -> None:
 
 
 def wait_for_generation_slot() -> None:
-    """Enforce one Agnes generation POST per 60 seconds across the whole run."""
+    """Enforce one Agnes generation POST per 90 seconds across the whole run."""
     state = _read_state()
     try:
         last_request = float(state.get("last_generation_request_epoch", 0))
@@ -229,7 +229,7 @@ def _submit_generation(prompt: str, seed: int) -> str:
                 raise AgnesVideoError(
                     f"Agnes generation request failed after retries: {exc}"
                 ) from exc
-            delay = 60.0
+            delay = 90.0
             print(
                 f"Agnes connection error: {exc}. Waiting {delay:.0f}s "
                 f"before retry {attempt + 2}/4."
@@ -238,7 +238,7 @@ def _submit_generation(prompt: str, seed: int) -> str:
             continue
 
         if response.status_code == 429:
-            delay = max(60.0, _retry_after(response, 60.0))
+            delay = max(90.0, _retry_after(response, 90.0))
             if attempt >= 3:
                 raise AgnesVideoError(
                     "Agnes rate limit (HTTP 429) persisted after four generation attempts."
@@ -248,7 +248,7 @@ def _submit_generation(prompt: str, seed: int) -> str:
             continue
 
         if response.status_code in (408, 500, 502, 503, 504, 520, 522, 524):
-            delay = max(60.0, min(60.0 * (2 ** attempt), 600.0))
+            delay = max(90.0, min(90.0 * (2 ** attempt), 900.0))
             if attempt >= 3:
                 raise AgnesVideoError(
                     f"Agnes generation endpoint remained unavailable: "
