@@ -344,16 +344,69 @@ def _poll_video(video_id: str) -> str:
 def _download_video(url: str, output_path: Path) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary = output_path.with_suffix(".download")
-    with requests.get(url, stream=True, timeout=(20, DOWNLOAD_TIMEOUT_SECONDS)) as response:
-        response.raise_for_status()
-        with temporary.open("wb") as target:
-            for chunk in response.iter_content(chunk_size=1024 * 1024):
-                if chunk:
-                    target.write(chunk)
-    if not temporary.exists() or temporary.stat().st_size < 50_000:
-        temporary.unlink(missing_ok=True)
-        raise AgnesVideoError("Agnes returned an empty or suspiciously small video file.")
-    temporary.replace(output_path)
+    last_error = None
+    for attempt in range(3):
+        try:
+            with requests.get(
+                url, stream=True, timeout=(20, DOWNLOAD_TIMEOUT_SECONDS)
+            ) as response:
+                response.raise_for_status()
+                with temporary.open("wb") as target:
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            target.write(chunk)
+            if not temporary.exists() or temporary.stat().st_size < 50_000:
+                raise AgnesVideoError(
+                    "Agnes returned an empty or suspiciously small video file."
+                )
+            temporary.replace(output_path)
+            _validate_generated_video(output_path)
+            return
+        except (requests.RequestException, OSError, AgnesVideoError) as exc:
+            last_error = exc
+            temporary.unlink(missing_ok=True)
+            if attempt < 2:
+                delay = 10 * (attempt + 1)
+                print(f"Agnes video download/validation failed: {exc}; retrying in {delay}s.")
+                time.sleep(delay)
+    raise AgnesVideoError(
+        f"Could not download a valid Agnes video after three attempts: {last_error}"
+    ) from last_error
+
+
+def _validate_generated_video(video_path: Path) -> None:
+    """Reject corrupt, non-video, or unexpectedly short generation results."""
+    result = subprocess.run(
+        [
+            "ffprobe", "-v", "error", "-show_entries",
+            "format=duration:stream=codec_type,width,height",
+            "-of", "json", str(video_path),
+        ],
+        capture_output=True, text=True, timeout=30,
+    )
+    if result.returncode != 0:
+        raise AgnesVideoError(
+            f"Agnes returned an unreadable video file: {result.stderr[-500:]}"
+        )
+    try:
+        metadata = json.loads(result.stdout)
+        duration = float(metadata.get("format", {}).get("duration", 0))
+        video_streams = [
+            stream for stream in metadata.get("streams", [])
+            if stream.get("codec_type") == "video"
+        ]
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise AgnesVideoError("Agnes video metadata is malformed.") from exc
+    if not video_streams or not 10.0 <= duration <= 14.0:
+        raise AgnesVideoError(
+            f"Expected a playable 12-second video; got duration={duration:.2f}s."
+        )
+    width = int(video_streams[0].get("width", 0))
+    height = int(video_streams[0].get("height", 0))
+    if width <= 0 or height <= 0 or height <= width:
+        raise AgnesVideoError(
+            f"Expected vertical 9:16 footage, got {width}x{height}."
+        )
 
 
 def _extract_review_frames(video_path: Path, frames_dir: Path) -> list[tuple[bytes, str]]:
