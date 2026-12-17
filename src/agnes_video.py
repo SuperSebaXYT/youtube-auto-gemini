@@ -17,14 +17,14 @@ import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 AGNES_MODEL = "agnes-video-2.5-flash"
-_AGNES_CONFIGURED_BASE = os.environ.get(
-    "AGNES_BASE_URL", "https://apihub.agnes-ai.com"
-).rstrip("/")
-# Accept either the API host root or the OpenAI-compatible /v1 base URL.
-AGNES_BASE_URL = (
-    _AGNES_CONFIGURED_BASE[:-3]
-    if _AGNES_CONFIGURED_BASE.endswith("/v1")
-    else _AGNES_CONFIGURED_BASE
+def _normalize_agnes_base_url(value: str) -> str:
+    configured = str(value or "https://apihub.agnes-ai.com").rstrip("/")
+    # Accept either the API host root or the OpenAI-compatible /v1 base URL.
+    return configured[:-3] if configured.endswith("/v1") else configured
+
+
+AGNES_BASE_URL = _normalize_agnes_base_url(
+    os.environ.get("AGNES_BASE_URL", "https://apihub.agnes-ai.com")
 )
 GENERATION_INTERVAL_SECONDS = 60.0
 GENERATION_STATE_PATH = Path(
