@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import time
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -176,11 +177,17 @@ def _response_json(response: requests.Response, operation: str) -> dict:
 
 
 def _retry_after(response: requests.Response, fallback: float) -> float:
-    raw = response.headers.get("Retry-After", "")
+    raw = response.headers.get("Retry-After", "").strip()
+    if not raw:
+        return fallback
     try:
         return max(1.0, min(float(raw), 900.0))
     except (TypeError, ValueError):
-        return fallback
+        try:
+            retry_at = parsedate_to_datetime(raw).timestamp()
+            return max(1.0, min(retry_at - time.time(), 900.0))
+        except (TypeError, ValueError, OverflowError):
+            return fallback
 
 
 def _submit_generation(prompt: str, seed: int) -> str:
@@ -275,12 +282,17 @@ def _poll_video(video_id: str) -> str:
     legacy_endpoint = f"{AGNES_BASE_URL}/v1/videos/{video_id}"
 
     while time.monotonic() < deadline:
-        response = requests.get(
-            endpoint,
-            headers=_headers(),
-            params=params,
-            timeout=(20, 60),
-        )
+        try:
+            response = requests.get(
+                endpoint,
+                headers=_headers(),
+                params=params,
+                timeout=(20, 60),
+            )
+        except requests.RequestException as exc:
+            print(f"Agnes polling connection error: {exc}; retrying in 15s.")
+            time.sleep(15)
+            continue
         if response.status_code == 404:
             # Compatibility fallback for older task_id-only responses.
             response = requests.get(
@@ -347,6 +359,8 @@ def _download_video(url: str, output_path: Path) -> None:
 def _extract_review_frames(video_path: Path, frames_dir: Path) -> list[tuple[bytes, str]]:
     """Extract eight evenly spaced frames for Qwen's visual review."""
     frames_dir.mkdir(parents=True, exist_ok=True)
+    for stale_frame in frames_dir.glob("frame_*.jpg"):
+        stale_frame.unlink(missing_ok=True)
     pattern = frames_dir / "frame_%02d.jpg"
     command = [
         "ffmpeg", "-y", "-i", str(video_path),
@@ -478,6 +492,63 @@ Do not introduce a new visual concept. Correct the listed issues and nothing els
 def _stable_seed(topic: str, clip_number: int) -> int:
     digest = hashlib.sha256(f"{topic}|{clip_number}".encode("utf-8")).hexdigest()
     return int(digest[:8], 16) & 0x7FFFFFFF
+
+
+def calculate_section_durations(
+    script: str,
+    timing_path: str,
+    *,
+    audio_path: str,
+) -> list[float]:
+    """Map each contiguous visual script section to its actual TTS word timings."""
+    sections = split_script_into_sections(script, 5)
+    timing_data = json.loads(Path(timing_path).read_text(encoding="utf-8"))
+    if not isinstance(timing_data, list) or not timing_data:
+        raise AgnesVideoError("TTS timing file is empty or has an unsupported format.")
+
+    word_counts = [len(section.split()) for section in sections]
+    if sum(word_counts) != len(timing_data):
+        raise AgnesVideoError(
+            "The five visual sections do not align with the TTS word-timing entries "
+            f"({sum(word_counts)} script words vs {len(timing_data)} timing entries)."
+        )
+
+    durations = []
+    offset = 0
+    for word_count in word_counts:
+        section_timings = timing_data[offset:offset + word_count]
+        duration = sum(
+            max(0.0, float(item.get("duration_seconds", 0.0)))
+            for item in section_timings
+        )
+        if duration <= 0:
+            raise AgnesVideoError("A visual section has no positive TTS duration.")
+        durations.append(duration)
+        offset += word_count
+
+    audio_duration = _audio_duration_from_ffprobe(audio_path)
+    total = sum(durations)
+    if total <= 0:
+        raise AgnesVideoError("Could not derive visual durations from TTS timings.")
+    # Native word boundaries may leave tiny gaps; scale all sections to exact audio length.
+    scale = audio_duration / total
+    durations = [value * scale for value in durations]
+    durations[-1] += audio_duration - sum(durations)
+    return durations
+
+
+def _audio_duration_from_ffprobe(audio_path: str) -> float:
+    result = subprocess.run(
+        [
+            "ffprobe", "-v", "error", "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1", audio_path,
+        ],
+        capture_output=True, text=True, check=True, timeout=30,
+    )
+    duration = float(result.stdout.strip())
+    if duration <= 0:
+        raise AgnesVideoError("Narration audio has an invalid duration.")
+    return duration
 
 
 def generate_video_clips(
