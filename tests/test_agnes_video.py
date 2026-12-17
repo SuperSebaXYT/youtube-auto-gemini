@@ -91,12 +91,18 @@ class AgnesVideoTests(unittest.TestCase):
         self.assertTrue(all(value > 0 for value in durations))
 
     def test_agnes_base_url_accepts_openai_v1_base(self):
-        with patch.dict(
-            "os.environ", {"AGNES_BASE_URL": "https://apihub.agnes-ai.com/v1"}
-        ):
-            configured = agnes_video.os.environ["AGNES_BASE_URL"].rstrip("/")
-            normalized = configured[:-3] if configured.endswith("/v1") else configured
-        self.assertEqual(normalized, "https://apihub.agnes-ai.com")
+        self.assertEqual(
+            agnes_video._normalize_agnes_base_url(
+                "https://apihub.agnes-ai.com/v1"
+            ),
+            "https://apihub.agnes-ai.com",
+        )
+        self.assertEqual(
+            agnes_video._normalize_agnes_base_url(
+                "https://apihub.agnes-ai.com"
+            ),
+            "https://apihub.agnes-ai.com",
+        )
 
     def test_agnes_generation_payload_uses_supported_video_fields(self):
         class FakeResponse:
