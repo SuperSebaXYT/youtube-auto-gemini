@@ -60,7 +60,10 @@ class AgnesVideoTests(unittest.TestCase):
                     })
                     with patch.object(agnes_video.time, "sleep") as sleep:
                         agnes_video.wait_for_generation_slot()
-                        sleep.assert_called_once_with(10.0)
+                        sleep.assert_called_once_with(40.0)
+
+    def test_global_generation_interval_is_90_seconds(self):
+        self.assertEqual(agnes_video.GENERATION_INTERVAL_SECONDS, 90.0)
 
     def test_section_durations_follow_tts_word_boundaries(self):
         script = (
