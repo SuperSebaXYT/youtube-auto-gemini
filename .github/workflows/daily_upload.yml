@@ -79,11 +79,11 @@ jobs:
               max_retries=0,
           )
           available = {item.id for item in client.models.list().data}
-          required = {"deepseek-v4-flash"}
+          required = {"deepseek-v4-flash", "qwen3.6-35b"}
           missing = sorted(required - available)
           if missing:
               raise SystemExit("FreeInference account is missing required model(s): " + ", ".join(missing))
-          print("FreeInference API authenticated; DeepSeek V4 Flash is listed for text and Visual QA.")
+          print("FreeInference API authenticated; DeepSeek V4 Flash and Qwen3.6 35B are listed for text and visual QA.")
           PY
 
       - name: Verify Agnes video API secret
