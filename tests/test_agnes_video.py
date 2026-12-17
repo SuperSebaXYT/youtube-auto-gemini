@@ -100,10 +100,11 @@ class AgnesVideoTests(unittest.TestCase):
 
         with patch.object(agnes_video, "wait_for_generation_slot"):
             with patch.object(agnes_video, "_mark_generation_request"):
-                with patch.object(
-                    agnes_video.requests, "post", return_value=FakeResponse()
-                ) as post:
-                    video_id = agnes_video._submit_generation("A turtle swims.", 123)
+                with patch.dict("os.environ", {"AGNES_API_KEY": "test-key"}):
+                    with patch.object(
+                        agnes_video.requests, "post", return_value=FakeResponse()
+                    ) as post:
+                        video_id = agnes_video._submit_generation("A turtle swims.", 123)
         self.assertEqual(video_id, "video-test")
         payload = post.call_args.kwargs["json"]
         self.assertEqual(payload["model"], "agnes-video-2.5-flash")
