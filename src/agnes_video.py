@@ -457,7 +457,9 @@ def _parse_review(text: str) -> dict:
     result["score"] = score
     if score < 7.5:
         result["approved"] = False
-        result.setdefault("issues", []).append(
+        if not isinstance(result.get("issues"), list):
+            result["issues"] = []
+        result["issues"].append(
             f"Visual QA score {score:.1f}/10 is below the 7.5 approval threshold."
         )
     return result
