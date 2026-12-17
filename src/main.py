@@ -523,8 +523,8 @@ def _run_once(
                 clip_durations=clip_durations,
             )
 
-            # The assembled video no longer needs the downloaded source clips.
-            # Keep only Commons attribution metadata for the upload description.
+            # The assembled video no longer needs the temporary source clips.
+            # Optional source-credit metadata is retained for providers that use it.
             removed_clip_files = 0
             if clips_dir.exists():
                 for clip_file in clips_dir.iterdir():
@@ -533,7 +533,7 @@ def _run_once(
                         removed_clip_files += 1
             print(
                 f"Clip cleanup after assembly: removed {removed_clip_files} "
-                "temporary/saved source clip file(s)."
+                "temporary source clip file(s)."
             )
 
         print(
