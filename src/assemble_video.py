@@ -1099,6 +1099,7 @@ def assemble_video(
     timing_path: str,
     output_path: str,
     portrait: bool = True,
+    clip_durations: List[float] | None = None,
 ) -> str:
 
     if not clip_paths:
@@ -1144,16 +1145,27 @@ def assemble_video(
         f"{audio_duration:.2f}s"
     )
 
-    clip_count = len(
-        clip_paths
-    )
+    clip_count = len(clip_paths)
 
-    if portrait and clip_count > 1:
-        segment_duration = (
-            audio_duration
-            / clip_count
-        )
-
+    if clip_durations is not None:
+        if len(clip_durations) != clip_count:
+            raise ValueError(
+                f"Expected {clip_count} clip durations, got {len(clip_durations)}."
+            )
+        if any(float(value) <= 0 for value in clip_durations):
+            raise ValueError("Every clip duration must be greater than zero.")
+        duration_total = sum(float(value) for value in clip_durations)
+        if abs(duration_total - audio_duration) > max(1.0, audio_duration * 0.03):
+            raise ValueError(
+                f"Clip durations total {duration_total:.2f}s but narration is "
+                f"{audio_duration:.2f}s."
+            )
+        # Correct tiny timing drift so the final visual segment ends exactly with audio.
+        clip_durations = [float(value) for value in clip_durations]
+        clip_durations[-1] += audio_duration - duration_total
+        segment_duration = None
+    elif portrait and clip_count > 1:
+        segment_duration = audio_duration / clip_count
     else:
         segment_duration = None
 
@@ -1197,11 +1209,16 @@ def assemble_video(
             / f"clip_{index:03d}.mp4"
         )
 
+        target_duration = (
+            float(clip_durations[index])
+            if clip_durations is not None
+            else segment_duration
+        )
         _normalize_clip(
             clip,
             str(normalized),
             portrait,
-            duration=segment_duration,
+            duration=target_duration,
         )
 
         normalized_paths.append(
