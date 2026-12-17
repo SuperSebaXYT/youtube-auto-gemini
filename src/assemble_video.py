@@ -1193,15 +1193,12 @@ def assemble_video(
         clip_paths
     ):
 
-        if not os.path.exists(
-            clip
-        ):
-
-            print(
-                f"[VIDEO] Skipping missing clip: "
-                f"{clip}"
-            )
-
+        if not os.path.exists(clip):
+            if clip_durations is not None:
+                raise FileNotFoundError(
+                    f"Approved generated clip is missing: {clip}"
+                )
+            print(f"[VIDEO] Skipping missing clip: {clip}")
             continue
 
         normalized = (
