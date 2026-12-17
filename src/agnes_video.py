@@ -448,6 +448,18 @@ def _parse_review(text: str) -> dict:
         raise AgnesVideoError(f"Qwen returned malformed visual QA JSON: {exc}") from exc
     if not isinstance(result, dict) or not isinstance(result.get("approved"), bool):
         raise AgnesVideoError("Qwen visual QA response must include boolean 'approved'.")
+    try:
+        score = float(result.get("score"))
+    except (TypeError, ValueError):
+        raise AgnesVideoError("Qwen visual QA response must include a numeric score from 0 to 10.")
+    if not 0.0 <= score <= 10.0:
+        raise AgnesVideoError(f"Qwen visual QA returned an invalid score: {score}.")
+    result["score"] = score
+    if score < 7.5:
+        result["approved"] = False
+        result.setdefault("issues", []).append(
+            f"Visual QA score {score:.1f}/10 is below the 7.5 approval threshold."
+        )
     return result
 
 
@@ -496,8 +508,23 @@ Return only JSON:
   "reason": "brief evidence-based explanation"
 }}
 """
-    response = generate_vision(prompt, images)
-    return _parse_review(response.text)
+    last_error = None
+    for attempt in range(3):
+        try:
+            response = generate_vision(prompt, images)
+            return _parse_review(response.text)
+        except Exception as exc:
+            last_error = exc
+            if attempt < 2:
+                delay = (5, 15)[attempt]
+                print(
+                    f"Qwen visual QA request failed: {exc}; "
+                    f"retrying in {delay}s ({attempt + 2}/3)."
+                )
+                time.sleep(delay)
+    raise AgnesVideoError(
+        f"Qwen visual QA could not complete after three attempts: {last_error}"
+    ) from last_error
 
 
 def _build_prompt(
@@ -665,8 +692,12 @@ def generate_video_clips(
 
             issues = review.get("issues", [])
             corrections = review.get("corrections", [])
+            if not isinstance(issues, list):
+                issues = [str(issues)]
+            if not isinstance(corrections, list):
+                corrections = [str(corrections)]
             correction = "\n".join(
-                f"- {item}" for item in [*issues, *corrections]
+                f"- {str(item)[:500]}" for item in [*issues, *corrections]
                 if str(item).strip()
             ).strip()
             if not correction:
