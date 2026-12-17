@@ -62,6 +62,55 @@ class AgnesVideoTests(unittest.TestCase):
                         agnes_video.wait_for_generation_slot()
                         sleep.assert_called_once_with(10.0)
 
+    def test_section_durations_follow_tts_word_boundaries(self):
+        script = (
+            "First scene starts now. Second scene is longer here. "
+            "Third scene shows the action. Fourth scene explains the reason. "
+            "Fifth scene finishes the story."
+        )
+        sections = agnes_video.split_script_into_sections(script, 5)
+        counts = [len(section.split()) for section in sections]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            timing_path = Path(temp_dir) / "timing.json"
+            audio_path = Path(temp_dir) / "audio.mp3"
+            timing_path.write_text(
+                __import__("json").dumps([
+                    {"text": f"word{i}", "duration_seconds": float(i + 1)}
+                    for i in range(sum(counts))
+                ]),
+                encoding="utf-8",
+            )
+            with patch.object(
+                agnes_video, "_audio_duration_from_ffprobe", return_value=60.0
+            ):
+                durations = agnes_video.calculate_section_durations(
+                    script, str(timing_path), audio_path=str(audio_path)
+                )
+        self.assertEqual(len(durations), 5)
+        self.assertAlmostEqual(sum(durations), 60.0, places=5)
+        self.assertTrue(all(value > 0 for value in durations))
+
+    def test_agnes_generation_payload_uses_supported_video_fields(self):
+        class FakeResponse:
+            ok = True
+            status_code = 200
+            text = ""
+            def json(self):
+                return {"video_id": "video-test"}
+
+        with patch.object(agnes_video, "wait_for_generation_slot"):
+            with patch.object(agnes_video, "_mark_generation_request"):
+                with patch.object(
+                    agnes_video.requests, "post", return_value=FakeResponse()
+                ) as post:
+                    video_id = agnes_video._submit_generation("A turtle swims.", 123)
+        self.assertEqual(video_id, "video-test")
+        payload = post.call_args.kwargs["json"]
+        self.assertEqual(payload["model"], "agnes-video-2.5-flash")
+        self.assertEqual(payload["seconds"], "12")
+        self.assertEqual(payload["size"], "720P")
+        self.assertEqual(payload["aspect_ratio"], "9:16")
+        self.assertEqual(payload["mode"], "text")
 
 if __name__ == "__main__":
     unittest.main()
