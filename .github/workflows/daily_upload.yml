@@ -86,6 +86,13 @@ jobs:
           print("FreeInference API authenticated; DeepSeek V4 Flash is listed for text and Visual QA.")
           PY
 
+      - name: Verify Agnes video API secret
+        env:
+          AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
+        run: |
+          test -n "$AGNES_API_KEY" || { echo "AGNES_API_KEY GitHub secret is missing."; exit 1; }
+          echo "Agnes API key is configured."
+
       - name: Restore pipeline state (avoids repeating topics)
         uses: actions/cache@v4
         with:
@@ -137,6 +144,7 @@ jobs:
         env:
           FREEINFERENCE_API_KEY: ${{ secrets.FREEINFERENCE_API_KEY }}
           FREEINFERENCE_BASE_URL: https://freeinference.org/v1
+          AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
           YOUTUBE_ANALYTICS_TOKEN_PATH: tokens/analytics_token.pickle
           YOUTUBE_READONLY_TOKEN_PATH: tokens/youtube_readonly_token.pickle
         run: |
