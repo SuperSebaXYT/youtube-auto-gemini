@@ -22,7 +22,7 @@ class WikimediaRoundSelectionTests(unittest.TestCase):
             for index in range(count)
         ]
 
-    def test_rounds_are_15_then_remaining_and_qwen_selects_rejected_pool(self):
+    def test_rejected_pool_requires_independent_second_qa(self):
         searched_queries = []
         qa_round_counts = {1: 0, 2: 0, 3: 0}
         qwen_calls = []
@@ -85,32 +85,27 @@ class WikimediaRoundSelectionTests(unittest.TestCase):
             ):
                 paths = fetch_clips_for_shots(self._shots(), temp_dir)
 
-            self.assertEqual(len(paths), 15)
+            self.assertEqual(len(paths), 12)
             self.assertTrue(all(Path(path).exists() for path in paths))
-            self.assertEqual(qa_round_counts, {1: 15, 2: 5, 3: 3})
+            self.assertEqual(qa_round_counts, {1: 20, 2: 8, 3: 6})
             self.assertEqual(len(searched_queries), 1)  # one 50-result search is reused across slots and rounds
-            self.assertEqual(qwen_calls, [(11, 3)])
+            self.assertEqual(qwen_calls, [])
             self.assertIn("visual_qa_round_3", event_order)
-            self.assertLess(
-                event_order.index("visual_qa_round_3"),
-                event_order.index("qwen_final_selection"),
-                "Rejected-pool selection must happen only after round 3 Visual QA finishes.",
-            )
-            self.assertEqual(event_order[-1], "qwen_final_selection")
+            self.assertEqual(event_order[-1], "visual_qa_round_3")
             with open(Path(temp_dir) / "source_credits.json", encoding="utf-8") as handle:
                 audit = json.load(handle)
-            self.assertEqual(len(audit), 15)
+            self.assertEqual(len(audit), 12)
             self.assertEqual(
                 sum(item["visual_qa_status"] == "MATCH" for item in audit),
                 12,
             )
             self.assertEqual(
                 sum(item["visual_qa_status"] == "NO_MATCH" for item in audit),
-                3,
+                0,
             )
             self.assertEqual(
-                sum(item["final_selection"] == "qwen_ranked_rejected_pool" for item in audit),
-                3,
+                sum(item["final_selection"] == "qwen_ranked_after_second_qa" for item in audit),
+                0,
             )
             self.assertEqual(searched_queries, ["Archerfish"])
 
