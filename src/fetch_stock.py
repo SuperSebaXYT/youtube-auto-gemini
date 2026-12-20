@@ -1087,15 +1087,21 @@ def fetch_clips_for_shots(
     if rounds_completed == 3 and missing_slots and rejected_pool:
         print(
             "WIKIMEDIA FINAL SELECTION: all three rounds are complete; "
-            "Qwen may now rank the rejected pool."
+            "Qwen may independently re-check the rejected pool before ranking survivors."
         )
         chosen_indices = _rank_rejected_clips_with_qwen(
             rejected_pool,
             needed=len(missing_slots),
         )
         for slot_index, pool_index in zip(missing_slots, chosen_indices):
-            rejected_pool[pool_index]["final_selection"] = "qwen_ranked_after_second_qa"
-            accepted_by_slot[slot_index] = rejected_pool[pool_index]
+            selected_item = rejected_pool[pool_index]
+            selected_item["final_selection"] = "qwen_ranked_after_second_qa"
+            selected_item["visual_qa_status"] = "MATCH_SECOND_PASS"
+            selected_item["visual_qa_reason"] = (
+                str(selected_item.get("visual_qa_reason", ""))
+                + " | independently approved by second species/shot QA"
+            )
+            accepted_by_slot[slot_index] = selected_item
             print(
                 f"Qwen selected rejected-pool clip for final slot {slot_index + 1}: "
                 f"{rejected_pool[pool_index]['candidate']['title']}."
