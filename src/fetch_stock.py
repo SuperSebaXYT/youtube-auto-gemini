@@ -371,7 +371,13 @@ def _download_wikimedia_video(candidate: dict, clip_path: Path) -> bool:
                         output.write(chunk)
 
             if clip_path.exists() and clip_path.stat().st_size > 10000:
-                _validate_downloaded_video(clip_path)
+                video_info = _validate_downloaded_video(clip_path)
+                print(
+                    "VIDEO TECHNICAL QA PASS: "
+                    f"{video_info['width']}x{video_info['height']}, "
+                    f"{video_info['duration']:.1f}s, "
+                    f"{video_info['unique_frames']} distinct sampled frames."
+                )
                 return True
             raise RuntimeError("Commons returned an empty or incomplete video file.")
         except Exception as exc:
@@ -441,7 +447,7 @@ def _validate_downloaded_video(clip_path: Path) -> dict:
 
 
 def _extract_audit_frames(clip_path: Path, frame_dir: Path) -> list[Path]:
-    """Extract five evenly spaced frames so QA checks actual clip content."""
+    """Extract three evenly spaced frames so QA checks actual clip content."""
     frame_dir.mkdir(parents=True, exist_ok=True)
 
     probe = subprocess.run(
