@@ -484,7 +484,7 @@ def _validate_generated_motion(video_path: Path) -> None:
 
 
 def _extract_review_frames(video_path: Path, frames_dir: Path) -> list[tuple[bytes, str]]:
-    """Extract eight evenly spaced frames for Qwen's visual review."""
+    """Extract twelve evenly spaced frames for Qwen's visual review."""
     frames_dir.mkdir(parents=True, exist_ok=True)
     for stale_frame in frames_dir.glob("frame_*.jpg"):
         stale_frame.unlink(missing_ok=True)
