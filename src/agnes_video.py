@@ -390,7 +390,7 @@ def _validate_generated_video(video_path: Path) -> None:
     result = subprocess.run(
         [
             "ffprobe", "-v", "error", "-show_entries",
-            "format=duration:stream=codec_type,width,height",
+            "format=duration,bit_rate:stream=codec_type,width,height,bit_rate,avg_frame_rate,r_frame_rate",
             "-of", "json", str(video_path),
         ],
         capture_output=True, text=True, timeout=30,
