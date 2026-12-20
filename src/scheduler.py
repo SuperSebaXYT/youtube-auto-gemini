@@ -194,6 +194,7 @@ def _enabled_channel_ids() -> set | None:
 def main():
 
     now = datetime.now(timezone.utc)
+    current_hour_utc = now.strftime("%H")
 
     today = now.strftime("%Y-%m-%d")
 
