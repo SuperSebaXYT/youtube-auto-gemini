@@ -81,7 +81,6 @@ class WikimediaRoundSelectionTests(unittest.TestCase):
                 patch("src.fetch_stock._search_wikimedia_videos", side_effect=search),
                 patch("src.fetch_stock._download_wikimedia_video", side_effect=download),
                 patch("src.fetch_stock._verify_clip_batch_matches_shot", side_effect=visual_qa),
-                patch("src.fetch_stock._rank_rejected_clips_with_qwen", side_effect=qwen_rank),
             ):
                 paths = fetch_clips_for_shots(self._shots(), temp_dir)
 
