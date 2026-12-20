@@ -521,21 +521,58 @@ def _parse_review(text: str) -> dict:
     except json.JSONDecodeError as exc:
         raise AgnesVideoError(f"Qwen returned malformed visual QA JSON: {exc}") from exc
     if not isinstance(result, dict) or not isinstance(result.get("approved"), bool):
-        raise AgnesVideoError("Qwen visual QA response must include boolean 'approved'.")
+        raise AgnesVideoError("Qwen QA must return a boolean approved field.")
     try:
         score = float(result.get("score"))
     except (TypeError, ValueError):
-        raise AgnesVideoError("Qwen visual QA response must include a numeric score from 0 to 10.")
+        raise AgnesVideoError("Qwen QA must return an overall numeric score.")
     if not 0.0 <= score <= 10.0:
-        raise AgnesVideoError(f"Qwen visual QA returned an invalid score: {score}.")
+        raise AgnesVideoError(f"Qwen returned invalid overall score: {score}.")
+    required_axes = (
+        "species_match", "action_match", "image_quality",
+        "photorealism", "temporal_consistency", "composition",
+    )
+    axis_scores = result.get("axis_scores")
+    if not isinstance(axis_scores, dict):
+        raise AgnesVideoError("Qwen QA omitted separate scores for each quality dimension.")
+    normalized_axes = {}
+    for axis in required_axes:
+        try:
+            value = float(axis_scores[axis])
+        except (KeyError, TypeError, ValueError):
+            raise AgnesVideoError(f"Qwen QA omitted a valid score for {axis}.")
+        if not 0.0 <= value <= 10.0:
+            raise AgnesVideoError(f"Qwen QA returned invalid {axis} score: {value}.")
+        normalized_axes[axis] = value
+    hard_failures = result.get("hard_failures")
+    if not isinstance(hard_failures, list):
+        raise AgnesVideoError("Qwen QA must explicitly return a hard_failures list.")
+    evidence = result.get("evidence")
+    if not isinstance(evidence, dict) or any(
+        not str(evidence.get(axis, "")).strip() for axis in required_axes
+    ):
+        raise AgnesVideoError("Qwen QA must provide concrete evidence for all six dimensions.")
+    reason = str(result.get("reason") or "").strip()
+    if not reason:
+        raise AgnesVideoError("Qwen QA must provide an evidence-based reason.")
     result["score"] = score
-    if score < 7.5:
-        result["approved"] = False
+    result["axis_scores"] = normalized_axes
+    result["hard_failures"] = [str(item).strip() for item in hard_failures if str(item).strip()]
+    result["evidence"] = evidence
+    result["approved"] = bool(
+        result["approved"] and score >= MIN_APPROVAL_SCORE
+        and min(normalized_axes.values()) >= MIN_AXIS_SCORE
+        and not result["hard_failures"]
+    )
+    if not result["approved"]:
         if not isinstance(result.get("issues"), list):
             result["issues"] = []
-        result["issues"].append(
-            f"Visual QA score {score:.1f}/10 is below the 7.5 approval threshold."
-        )
+        if score < MIN_APPROVAL_SCORE:
+            result["issues"].append(f"Overall score {score:.1f}/10 is below {MIN_APPROVAL_SCORE:.1f}.")
+        for axis, value in normalized_axes.items():
+            if value < MIN_AXIS_SCORE:
+                result["issues"].append(f"{axis} score {value:.1f}/10 is below {MIN_AXIS_SCORE:.1f}.")
+        result["issues"].extend(result["hard_failures"])
     return result
 
 
@@ -559,29 +596,54 @@ CLIP: {clip_number} of 5
 THE EXACT NARRATION SECTION THIS CLIP MUST ILLUSTRATE:
 {section}
 
-You are reviewing {len(images)} ordered frames sampled across one 12-second clip.
-Treat them as a time sequence, not as unrelated photographs.
+You are an extremely strict production QC reviewer for photorealistic wildlife documentary footage.
+You are reviewing {len(images)} ordered frames sampled at one-second intervals across a 12-second video.
+Treat them as a time sequence. Do not infer motion or details that are not visible.
 
-Check:
-1. The correct animal/species is clearly visible and consistent.
-2. The visible behavior/action matches the narration section.
-3. The frames collectively cover the key visual beat(s) in this section.
-4. Anatomy, movement, environment and lighting look photorealistic and biologically plausible.
-5. The clip has no obvious morphing, extra limbs, distorted body parts, duplicate animals,
-   unnatural motion artifacts, text, captions, logos or watermarks.
-6. The subject is framed well for a vertical 9:16 wildlife Short.
+TOPIC: {topic}
+NARRATION SECTION: {section}
 
-Approve only if the animal and the important action are visibly correct and the clip is usable.
-Do not reject a clip for harmless camera changes or natural movement between frames.
-If the requested action cannot be verified from these frames, reject it rather than guessing.
+For EACH dimension, score 0-10 and cite specific visible evidence:
+- species_match: correct exact animal, unmistakable identity, consistent anatomy.
+- action_match: visible behavior actually demonstrates the narration, not a generic animal shot.
+- image_quality: sharp subject detail, clean resolution, no blockiness, blur, pixelation, noise or compression damage.
+- photorealism: real-world textures, anatomy, lighting, habitat; no CGI/plastic/illustration look or AI distortions.
+- temporal_consistency: same plausible animal and scene across frames; no morphing, flicker, duplicate limbs, teleporting or frozen/repeated frames.
+- composition: subject large enough to identify, unobstructed, well lit, correctly framed for vertical 9:16.
 
-Return only JSON:
+Hard-fail immediately for wrong species, animal absent/too tiny to identify, action not demonstrated,
+still-image/slideshow appearance, frozen/repeated frames, severe pixelation/blur, obvious AI anatomy,
+or captions/text/logos/watermarks. List every hard failure explicitly.
+
+Do not award a high score because the clip is attractive if it fails the narration. A generic portrait is
+NOT a match for an action-specific narration section. Never guess. If evidence is uncertain, score lower.
+Approve only when overall score is at least 8.0/10, EVERY dimension is at least 7.5/10,
+and hard_failures is empty. The approved boolean must follow those rules.
+
+Return exactly one JSON object with this schema:
 {{
-  "approved": true,
-  "score": 9.0,
+  "approved": false,
+  "score": 0.0,
+  "axis_scores": {{
+    "species_match": 0.0,
+    "action_match": 0.0,
+    "image_quality": 0.0,
+    "photorealism": 0.0,
+    "temporal_consistency": 0.0,
+    "composition": 0.0
+  }},
+  "evidence": {{
+    "species_match": "what is visibly identifiable",
+    "action_match": "which visible frames demonstrate the action",
+    "image_quality": "visible sharpness and defects",
+    "photorealism": "visible anatomy, texture and lighting evidence",
+    "temporal_consistency": "changes or repeated/frozen frames observed",
+    "composition": "subject size, clarity and framing"
+  }},
+  "hard_failures": [],
   "issues": [],
   "corrections": [],
-  "reason": "brief evidence-based explanation"
+  "reason": "concise evidence-based verdict"
 }}
 """
     last_error = None
