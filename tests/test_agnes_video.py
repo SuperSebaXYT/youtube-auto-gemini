@@ -141,7 +141,7 @@ class AgnesVideoTests(unittest.TestCase):
             "temporal_consistency": 8.5,
             "composition": 8.5,
         }
-        evidence = {key: "Clearly visible in the supplied frames." for key in axes}
+        evidence = {key: "Frames 1-3 clearly show the animal and the required visual detail." for key in axes}
         payload = {
             "approved": True,
             "score": 8.7,
@@ -182,6 +182,30 @@ class AgnesVideoTests(unittest.TestCase):
     def test_qwen_missing_evidence_fails_closed(self):
         with self.assertRaises(agnes_video.AgnesVideoError):
             agnes_video._parse_review(self._valid_qwen_review(evidence={}))
+
+    def test_qwen_rejects_image_quality_below_strict_threshold(self):
+        axes = {
+            "species_match": 9.5,
+            "action_match": 9.5,
+            "image_quality": 8.0,
+            "photorealism": 9.5,
+            "temporal_consistency": 9.5,
+            "composition": 9.5,
+        }
+        result = agnes_video._parse_review(self._valid_qwen_review(axis_scores=axes))
+        self.assertFalse(result["approved"])
+        self.assertTrue(any("image_quality" in item for item in result["issues"]))
+
+    def test_qwen_evidence_must_reference_sampled_frame_numbers(self):
+        evidence = {
+            key: "Clearly visible in the supplied frames."
+            for key in (
+                "species_match", "action_match", "image_quality",
+                "photorealism", "temporal_consistency", "composition",
+            )
+        }
+        with self.assertRaisesRegex(agnes_video.AgnesVideoError, "specific sampled frame numbers"):
+            agnes_video._parse_review(self._valid_qwen_review(evidence=evidence))
 
     def test_qwen_missing_axis_score_fails_closed(self):
         with self.assertRaises(agnes_video.AgnesVideoError):
