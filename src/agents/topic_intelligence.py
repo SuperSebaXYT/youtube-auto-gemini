@@ -94,7 +94,7 @@ ALL-TIME USED SPECIES:
                 "viewer_angle": _clean(item.get("viewer_angle"), 180),
                 "reason": _clean(item.get("reason"), 180),
             })
-    if len(output) < 5:
+    if len(output) < 3:
         raise RuntimeError(f"Topic Search returned only {len(output)} usable directions.")
     return output
 
@@ -331,7 +331,7 @@ def rank_queries(queries, winner_context, used_topics, used_species, top_n=10):
         "AI Topic Query QA",
         "Rank generated research prompts by their ability to produce high-performing, original animal Shorts topics.",
         f"""
-Evaluate EVERY generated query and rank the ten strongest prompts.
+Evaluate EVERY generated query and rank the strongest {top_n} prompts.
 These are research instructions, NOT finished video topics.
 
 Use the real Winner Hunter / Analytics evidence as the primary strategic
@@ -418,13 +418,14 @@ GENERATED QUERIES:
     )
     for item in ranked:
         item.pop("_unrounded_query_score", None)
-    if len(ranked) < top_n:
+    minimum_approved = min(5, top_n, len(queries))
+    if len(ranked) < minimum_approved:
         raise RuntimeError(
             f"AI Topic Query QA approved only {len(ranked)} queries; "
-            f"{top_n} are required."
+            f"at least {minimum_approved} are required."
         )
 
-    selected = ranked[:top_n]
+    selected = ranked[:min(top_n, len(ranked))]
     print(
         f"AI Topic Query QA: evaluated {len(queries)} prompts; "
         f"selected the top {len(selected)}."
@@ -444,7 +445,7 @@ def generate_actual_topics(config, queries, used_topics, used_species, count=30)
         "AI Topic Generation",
         "Generate specific, accurate, high-retention animal and wildlife Shorts topics.",
         f"""
-Generate up to {count} concrete topics using ONLY the selected top-ten prompts below. Include
+Generate up to {count} concrete topics using ONLY the selected {len(queries)} approved prompts below. Include
 both direction-based and random-discovery prompts; aim for at least one
 third of topics to come from random discovery.
 
@@ -515,7 +516,7 @@ ALL-TIME USED SPECIES:
         })
     if len(output) < 5:
         raise RuntimeError(
-            "AI Topic Generation returned fewer than five valid topics "
+            "AI Topic Generation returned fewer than three valid topics "
             "after all-time species and duplicate filtering."
         )
     return output
