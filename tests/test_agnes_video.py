@@ -31,6 +31,17 @@ class AgnesVideoTests(unittest.TestCase):
             " ".join(script.split()),
         )
 
+    def test_agnes_prompt_requires_visible_action_and_one_continuous_shot(self):
+        prompt = agnes_video._build_prompt(
+            "Why turtles swim quickly",
+            "The turtle swims rapidly using its front flippers.",
+            1,
+        )
+        self.assertIn("occupying roughly 30-60% of the frame", prompt)
+        self.assertIn("within the first 1.5 seconds", prompt)
+        self.assertIn("ONE continuous real-time shot", prompt)
+        self.assertIn("no cuts, no montage, no slideshow", prompt)
+
     def test_regeneration_preserves_style_and_adds_only_correction(self):
         first = agnes_video._build_prompt(
             "Why turtles swim quickly",
