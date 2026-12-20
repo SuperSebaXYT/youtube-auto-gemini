@@ -408,16 +408,78 @@ def _validate_generated_video(video_path: Path) -> None:
         ]
     except (TypeError, ValueError, json.JSONDecodeError) as exc:
         raise AgnesVideoError("Agnes video metadata is malformed.") from exc
-    if not video_streams or not 10.0 <= duration <= 14.0:
+    if len(video_streams) != 1 or not 11.5 <= duration <= 12.5:
         raise AgnesVideoError(
-            f"Expected a playable 12-second video; got duration={duration:.2f}s."
+            f"Expected one playable 12-second video stream; got "
+            f"{len(video_streams)} stream(s), duration={duration:.2f}s."
         )
-    width = int(video_streams[0].get("width", 0))
-    height = int(video_streams[0].get("height", 0))
-    if width <= 0 or height <= 0 or height <= width:
+    video = video_streams[0]
+    width = int(video.get("width", 0))
+    height = int(video.get("height", 0))
+    if width < 720 or height < 1280:
         raise AgnesVideoError(
-            f"Expected vertical 9:16 footage, got {width}x{height}."
+            f"Video resolution too low ({width}x{height}); minimum is 720x1280."
         )
+    ratio = width / height
+    if abs(ratio - (9 / 16)) > 0.025:
+        raise AgnesVideoError(
+            f"Expected a 9:16 frame, got {width}x{height} ({ratio:.3f})."
+        )
+    try:
+        frame_rate_text = str(video.get("avg_frame_rate") or video.get("r_frame_rate") or "0/1")
+        numerator, denominator = frame_rate_text.split("/", 1)
+        frame_rate = float(numerator) / max(float(denominator), 1.0)
+    except (TypeError, ValueError, ZeroDivisionError):
+        frame_rate = 0.0
+    try:
+        bitrate = int(video.get("bit_rate") or metadata.get("format", {}).get("bit_rate") or 0)
+    except (TypeError, ValueError):
+        bitrate = 0
+    if frame_rate < 23.0:
+        raise AgnesVideoError(
+            f"Video frame rate too low ({frame_rate:.2f} fps); minimum is 23 fps."
+        )
+    if bitrate < MIN_VIDEO_BITRATE:
+        raise AgnesVideoError(
+            f"Video bitrate too low ({bitrate} bps); minimum is {MIN_VIDEO_BITRATE} bps."
+        )
+    _validate_generated_motion(video_path)
+    print(
+        f"Agnes technical QA PASS: {width}x{height}, {frame_rate:.2f} fps, "
+        f"{duration:.2f}s, {bitrate} bps."
+    )
+
+
+def _validate_generated_motion(video_path: Path) -> None:
+    """Reject frozen/still-image outputs using sampled pixel differences."""
+    frame_size = 64 * 64
+    motion = subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-i", str(video_path),
+            "-vf", "fps=1,scale=64:64:flags=area,format=gray",
+            "-frames:v", "12", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1",
+        ],
+        capture_output=True, timeout=60,
+    )
+    if motion.returncode != 0:
+        raise AgnesVideoError("Could not measure motion in generated video.")
+    raw = motion.stdout
+    frame_count = len(raw) // frame_size
+    if frame_count < 8 or len(raw) % frame_size:
+        raise AgnesVideoError(f"Motion QA expected 8-12 complete frames; received {frame_count}.")
+    frames = [raw[index * frame_size:(index + 1) * frame_size] for index in range(frame_count)]
+    differences = []
+    distinct = {frames[0]}
+    for previous, current in zip(frames, frames[1:]):
+        delta = sum(abs(left - right) for left, right in zip(previous, current)) / frame_size
+        differences.append(delta)
+        if delta >= 0.35:
+            distinct.add(current)
+    active_pairs = sum(value >= 0.35 for value in differences)
+    if len(distinct) < 4 or active_pairs < 3:
+        raise AgnesVideoError("Generated clip appears frozen or nearly static: "
+            f"{len(distinct)} distinct sampled frames, {active_pairs} motion transitions.")
+    print(f"Agnes motion QA PASS: {len(distinct)}/{frame_count} distinct frames, {active_pairs} transitions.")
 
 
 def _extract_review_frames(video_path: Path, frames_dir: Path) -> list[tuple[bytes, str]]:
@@ -428,7 +490,7 @@ def _extract_review_frames(video_path: Path, frames_dir: Path) -> list[tuple[byt
     pattern = frames_dir / "frame_%02d.jpg"
     command = [
         "ffmpeg", "-y", "-i", str(video_path),
-        "-vf", "fps=0.67,scale=512:-1",
+        "-vf", "fps=1,scale=768:-1:flags=lanczos",
         "-frames:v", str(REVIEW_FRAME_COUNT),
         "-q:v", "3", str(pattern),
     ]
@@ -441,9 +503,10 @@ def _extract_review_frames(video_path: Path, frames_dir: Path) -> list[tuple[byt
         )
 
     frame_files = sorted(frames_dir.glob("frame_*.jpg"))
-    if len(frame_files) < 4:
+    if len(frame_files) != REVIEW_FRAME_COUNT:
         raise AgnesVideoError(
-            f"Qwen QA needs at least four extracted frames; found {len(frame_files)}."
+            f"Qwen QA requires all {REVIEW_FRAME_COUNT} one-second samples; "
+            f"found {len(frame_files)}."
         )
     return [(path.read_bytes(), "image/jpeg") for path in frame_files]
 
