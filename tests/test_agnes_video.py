@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -129,6 +130,94 @@ class AgnesVideoTests(unittest.TestCase):
         self.assertEqual(payload["size"], "720P")
         self.assertEqual(payload["aspect_ratio"], "9:16")
         self.assertEqual(payload["mode"], "text")
+
+
+    def _valid_qwen_review(self, **overrides):
+        axes = {
+            "species_match": 9.0,
+            "action_match": 8.5,
+            "image_quality": 8.5,
+            "photorealism": 9.0,
+            "temporal_consistency": 8.5,
+            "composition": 8.5,
+        }
+        evidence = {key: "Clearly visible in the supplied frames." for key in axes}
+        payload = {
+            "approved": True,
+            "score": 8.7,
+            "axis_scores": axes,
+            "evidence": evidence,
+            "hard_failures": [],
+            "issues": [],
+            "corrections": [],
+            "reason": "The correct animal performs the described action in clear footage.",
+        }
+        payload.update(overrides)
+        return json.dumps(payload)
+
+    def test_qwen_approval_requires_evidence_and_all_quality_dimensions(self):
+        result = agnes_video._parse_review(self._valid_qwen_review())
+        self.assertTrue(result["approved"])
+        self.assertEqual(len(result["evidence"]), 6)
+
+    def test_qwen_cannot_pass_a_low_action_match_with_high_overall_score(self):
+        axes = {
+            "species_match": 9.5,
+            "action_match": 6.0,
+            "image_quality": 9.5,
+            "photorealism": 9.5,
+            "temporal_consistency": 9.5,
+            "composition": 9.5,
+        }
+        result = agnes_video._parse_review(self._valid_qwen_review(axis_scores=axes))
+        self.assertFalse(result["approved"])
+        self.assertTrue(any("action_match" in item for item in result["issues"]))
+
+    def test_qwen_hard_failure_blocks_approval_even_with_ten_out_of_ten(self):
+        result = agnes_video._parse_review(
+            self._valid_qwen_review(hard_failures=["Wrong species visible."])
+        )
+        self.assertFalse(result["approved"])
+
+    def test_qwen_missing_evidence_fails_closed(self):
+        with self.assertRaises(agnes_video.AgnesVideoError):
+            agnes_video._parse_review(self._valid_qwen_review(evidence={}))
+
+    def test_qwen_missing_axis_score_fails_closed(self):
+        with self.assertRaises(agnes_video.AgnesVideoError):
+            agnes_video._parse_review(self._valid_qwen_review(axis_scores={}))
+
+    def test_generated_video_rejects_320p_output(self):
+        probe = type("Result", (), {
+            "returncode": 0,
+            "stdout": json.dumps({
+                "format": {"duration": "12.0", "bit_rate": "1200000"},
+                "streams": [{
+                    "codec_type": "video", "width": 320, "height": 568,
+                    "avg_frame_rate": "24/1", "bit_rate": "1200000"
+                }]
+            }),
+            "stderr": "",
+        })()
+        with patch.object(agnes_video.subprocess, "run", return_value=probe):
+            with self.assertRaisesRegex(agnes_video.AgnesVideoError, "resolution too low"):
+                agnes_video._validate_generated_video(Path("low.mp4"))
+
+    def test_generated_video_rejects_wrong_aspect_ratio(self):
+        probe = type("Result", (), {
+            "returncode": 0,
+            "stdout": json.dumps({
+                "format": {"duration": "12.0", "bit_rate": "1200000"},
+                "streams": [{
+                    "codec_type": "video", "width": 1280, "height": 720,
+                    "avg_frame_rate": "24/1", "bit_rate": "1200000"
+                }]
+            }),
+            "stderr": "",
+        })()
+        with patch.object(agnes_video.subprocess, "run", return_value=probe):
+            with self.assertRaisesRegex(agnes_video.AgnesVideoError, "resolution too low"):
+                agnes_video._validate_generated_video(Path("landscape.mp4"))
 
 if __name__ == "__main__":
     unittest.main()
