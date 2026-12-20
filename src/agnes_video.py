@@ -690,15 +690,21 @@ VISUAL STYLE (keep identical across all five clips and every retry):
 EXACT NARRATION SECTION TO ILLUSTRATE:
 {section}
 
-Show the animal and the important action(s) described in this section. The visual must
-communicate the section's key information, not merely show a generic animal portrait.
-Use a coherent natural setting and physically plausible behavior. Keep the same target
-species and, where the story allows, the same individual animal and habitat as the other
-clips. Make this scene feel like the next chronological beat in one documentary sequence.
+The correct target animal must be clearly identifiable and large enough to inspect,
+normally occupying roughly 30-60% of the frame. Keep it unobstructed and in focus.
+Show the exact behavior or physical detail that communicates the most important facts
+in this narration section. The key action must begin within the first 1.5 seconds and
+remain visibly understandable for most of the shot. If the narration describes movement,
+show the full body and the movement, not a close-up portrait.
 
-Use a clear establishing view followed by natural camera movement that keeps the action
-readable. Do not add events, species, props, danger, feeding, or behavior that the section
-does not describe. No voice, soundtrack, subtitles, titles, labels, or graphic overlays.
+Create ONE continuous real-time shot: no cuts, no montage, no slideshow, no time-lapse,
+no slow-motion padding, no frozen pose, and no abrupt scene or animal changes. Use a
+coherent natural habitat, realistic daylight/exposure, crisp detail and stable focus.
+Camera movement must support the action, never hide it. Keep the same target species and,
+where the story allows, the same individual and habitat as the other clips.
+
+Do not add events, species, props, danger, feeding, or behavior that the narration does
+not describe. No voice, soundtrack, subtitles, titles, labels, logos or graphic overlays.
 """
     if correction.strip():
         prompt += f"""
