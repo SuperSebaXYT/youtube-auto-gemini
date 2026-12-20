@@ -371,6 +371,7 @@ def _download_wikimedia_video(candidate: dict, clip_path: Path) -> bool:
                         output.write(chunk)
 
             if clip_path.exists() and clip_path.stat().st_size > 10000:
+                _validate_downloaded_video(clip_path)
                 return True
             raise RuntimeError("Commons returned an empty or incomplete video file.")
         except Exception as exc:
@@ -393,6 +394,50 @@ def _download_wikimedia_video(candidate: dict, clip_path: Path) -> bool:
             return False
 
     return False
+
+
+def _validate_downloaded_video(clip_path: Path) -> dict:
+    """Reject image masquerades, tiny exports, and clips with no visible motion."""
+    probe = subprocess.run(
+        [
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=codec_type,width,height:format=duration",
+            "-of", "json", str(clip_path),
+        ],
+        capture_output=True, text=True, timeout=30,
+    )
+    if probe.returncode != 0:
+        raise RuntimeError("Downloaded file is not a readable video stream.")
+    try:
+        metadata = json.loads(probe.stdout)
+        streams = metadata.get("streams") or []
+        video = next((item for item in streams if item.get("codec_type") == "video"), None)
+        width, height = int(video["width"]), int(video["height"])
+        duration = float((metadata.get("format") or {}).get("duration") or 0)
+    except (ValueError, TypeError, KeyError, StopIteration, json.JSONDecodeError) as exc:
+        raise RuntimeError("Downloaded file has invalid video metadata.") from exc
+    if min(width, height) < 480 or max(width, height) < 720:
+        raise RuntimeError(f"Video resolution too low ({width}x{height}); minimum accepted is 480x720.")
+    if duration < 2.5:
+        raise RuntimeError(f"Video is too short ({duration:.2f}s); minimum is 2.5s.")
+    motion = subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(clip_path),
+            "-vf", "fps=1,scale=32:32:flags=area,format=gray",
+            "-frames:v", "8", "-f", "framemd5", "-",
+        ],
+        capture_output=True, text=True, timeout=45,
+    )
+    if motion.returncode != 0:
+        raise RuntimeError("Could not inspect video motion.")
+    hashes = {
+        line.rsplit(",", 1)[-1].strip()
+        for line in motion.stdout.splitlines()
+        if line.strip() and not line.lstrip().startswith("#") and "," in line
+    }
+    if len(hashes) < 2:
+        raise RuntimeError("Video appears to be a still image or frozen frame.")
+    return {"width": width, "height": height, "duration": duration, "unique_frames": len(hashes)}
 
 
 def _extract_audit_frames(clip_path: Path, frame_dir: Path) -> list[Path]:
@@ -510,6 +555,11 @@ def _verify_clip_batch_matches_shot(
 You are checking {len(clip_paths)} separate wildlife video clips.
 {identity_rule}
 {fit_instruction}
+
+Reject blurry, heavily pixelated, tiny, obstructed, or barely visible subjects.
+The target animal must be prominent and unmistakably visible in the actual footage.
+The clip must show usable real-world movement, not a slideshow, still image, frozen frame, or repeated static shot.
+Reject clips that only show scenery, a different species, or unrelated animals.
 
 The images are grouped by clip in order. Each clip has exactly three frames:
 clip 1 = images 1-3, clip 2 = images 4-6, clip 3 = images 7-9.
@@ -700,65 +750,62 @@ def _rank_rejected_clips_with_qwen(
     rejected_pool: list[dict],
     needed: int,
 ) -> list[int]:
-    """
-    Ask Qwen to rank rejected clips by editing usefulness only.
-    Visual QA has already checked animal identity and shot fit; neither is repeated.
-    Returns zero-based indices into rejected_pool, best first.
-    """
+    """Independently re-check rejected clips before Qwen may rank any survivor."""
     from src.freeinference_client import generate_vision
 
     if needed <= 0 or not rejected_pool:
         return []
+    independently_approved = []
+    for batch_start in range(0, len(rejected_pool), 3):
+        batch = rejected_pool[batch_start:batch_start + 3]
+        try:
+            verdicts = _verify_clip_batch_matches_shot(
+                [item["path"] for item in batch],
+                animal=batch[0].get("animal", ""),
+                strict_species=True,
+                shot_contexts=[item.get("shot", {}) for item in batch],
+            )
+            if len(verdicts) != len(batch):
+                raise RuntimeError("Second-pass QA returned an incomplete verdict batch.")
+            for item, (passed, reason) in zip(batch, verdicts):
+                if passed:
+                    independently_approved.append(item)
+                    print(f"Qwen second-pass QA approved: {item['candidate']['title']}; {reason}.")
+                else:
+                    print(f"Qwen second-pass QA permanently rejected: {item['candidate']['title']}; {reason}.")
+        except Exception as exc:
+            print(f"WARNING: Qwen second-pass QA failed closed: {exc}")
+    if not independently_approved:
+        print("Qwen final selection: zero rejected clips passed independent second QA.")
+        return []
 
     image_payload = []
     usable_indices = []
-    for pool_index, item in enumerate(rejected_pool):
+    for pool_index, item in enumerate(independently_approved):
         try:
             frame_dir = item["path"].parent / f"qwen_review_{pool_index:03d}"
             frames = _extract_audit_frames(item["path"], frame_dir)
-            if not frames:
-                continue
             usable_indices.append(pool_index)
-            image_payload.extend(
-                (frame_path.read_bytes(), "image/jpeg")
-                for frame_path in frames
-            )
+            image_payload.extend((frame_path.read_bytes(), "image/jpeg") for frame_path in frames)
         except Exception as exc:
-            print(
-                f"WARNING: Qwen final selection could not inspect rejected clip "
-                f"{pool_index + 1}: {exc}"
-            )
-
+            print(f"WARNING: Qwen could not inspect re-approved clip {pool_index + 1}: {exc}")
     if not usable_indices:
         return []
-
     labels = "\n".join(
         f"Clip {position + 1}: three evenly spaced sample frames."
         for position in range(len(usable_indices))
     )
     prompt = f"""
-You are the FINAL FOOTAGE USABILITY RANKER for a wildlife video.
-The earlier Visual QA has already made its pass/reject decision. Do not repeat,
-challenge, or infer that decision. Do not check animal identity, species, or
-whether a clip matches the topic. That is not your task.
+You are ranking wildlife footage that has ALREADY PASSED an independent second
+species-and-shot QA review. Rank only by visual quality and editing usefulness:
+sharpness, subject prominence, exposure, composition, natural movement, and
+variety.
 
-Your only task is to rank the supplied rejected clips by how useful they would
-be in the finished edit, based on visible footage quality:
-- subject visibility and framing,
-- sharpness and image clarity,
-- exposure and absence of severe obstruction,
-- usable movement and visual interest,
-- composition and variety compared with other candidates.
-
-Each clip is represented by exactly three frames, in the order listed below.
 {labels}
 
-Rank EVERY supplied clip from best to worst. Do not omit any index.
-Return only valid JSON in this exact shape:
-{{"ranking":[1,2,3]}}
-Use one-based clip numbers. The list must contain every supplied clip exactly once.
+Return JSON only: {{"ranking":[1,2,3]}}.
+Use every supplied one-based clip number exactly once, best first.
 """
-
     try:
         response = generate_vision(prompt, image_payload)
         payload_text = (getattr(response, "text", None) or "").strip()
@@ -769,7 +816,6 @@ Use one-based clip numbers. The list must contain every supplied clip exactly on
         ranking = payload.get("ranking") if isinstance(payload, dict) else None
         if not isinstance(ranking, list):
             raise ValueError("Qwen ranking is not a list.")
-
         normalized = []
         for value in ranking:
             try:
@@ -778,24 +824,13 @@ Use one-based clip numbers. The list must contain every supplied clip exactly on
                 continue
             if 0 <= index < len(usable_indices) and index not in normalized:
                 normalized.append(index)
-
         if len(normalized) != len(usable_indices):
-            raise ValueError(
-                f"Qwen ranked {len(normalized)}/{len(usable_indices)} usable clips."
-            )
-
+            raise ValueError(f"Qwen ranked {len(normalized)}/{len(usable_indices)} re-approved clips.")
         ranked_pool_indices = [usable_indices[index] for index in normalized]
-        chosen = ranked_pool_indices[:min(needed, len(ranked_pool_indices))]
-        print(
-            f"Qwen final footage ranking: reviewed {len(usable_indices)} rejected "
-            f"clip(s), selected {len(chosen)} of {needed} needed."
-        )
-        return chosen
+        chosen = [independently_approved[index] for index in ranked_pool_indices[:needed]]
+        return [rejected_pool.index(item) for item in chosen]
     except Exception as exc:
-        print(
-            f"WARNING: Qwen final rejected-pool selection failed; "
-            f"no rejected clips will be promoted: {exc}"
-        )
+        print(f"WARNING: Qwen ranking failed closed; no rejected clips promoted: {exc}")
         return []
 
 
@@ -807,7 +842,7 @@ def fetch_clips_for_shots(
     """
     Source the requested number of Commons clips in three global rounds:
     requested count, then the remaining count, then the remaining count.
-    Rejected clips are retained for one final Qwen usability ranking.
+    Rejected clips can return only after an independent second species/shot QA pass.
     """
     if not shots:
         raise RuntimeError("Visual Director returned an empty shot list.")
@@ -1054,28 +1089,12 @@ def fetch_clips_for_shots(
             "WIKIMEDIA FINAL SELECTION: all three rounds are complete; "
             "Qwen may now rank the rejected pool."
         )
-        qwen_fallback_used = False
-
         chosen_indices = _rank_rejected_clips_with_qwen(
             rejected_pool,
             needed=len(missing_slots),
         )
-        if not chosen_indices:
-            qwen_fallback_used = True
-            # Keep the footage stage alive when the ranking endpoint is
-            # unavailable: the pool still contains downloaded, QA-rejected clips.
-            fallback_count = min(len(missing_slots), len(rejected_pool))
-            chosen_indices = list(range(fallback_count))
-            print(
-                "WARNING: Qwen returned no usable ranking; using the first "
-                f"{fallback_count} clips from the rejected pool as an emergency fallback."
-            )
         for slot_index, pool_index in zip(missing_slots, chosen_indices):
-            rejected_pool[pool_index]["final_selection"] = (
-                "qwen_ranked_rejected_pool"
-                if not qwen_fallback_used
-                else "qwen_unavailable_emergency_fallback"
-            )
+            rejected_pool[pool_index]["final_selection"] = "qwen_ranked_after_second_qa"
             accepted_by_slot[slot_index] = rejected_pool[pool_index]
             print(
                 f"Qwen selected rejected-pool clip for final slot {slot_index + 1}: "
