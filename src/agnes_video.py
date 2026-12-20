@@ -808,7 +808,26 @@ def generate_video_clips(
             )
             video_id = _submit_generation(prompt, _stable_seed(topic, index))
             video_url = _poll_video(video_id)
-            _download_video(video_url, output_path)
+            try:
+                _download_video(video_url, output_path)
+            except AgnesVideoError as exc:
+                output_path.unlink(missing_ok=True)
+                correction = (
+                    "The previous generated file failed deterministic technical video QA. "
+                    "Generate a genuine sharp 720p-or-better vertical moving video, not a "
+                    "still image or low-resolution export. Technical failure: " + str(exc)
+                )
+                print(f"Agnes technical QA rejected clip {index}: {exc}")
+                if attempt < max_retries:
+                    print(
+                        f"Regenerating technically invalid clip {index}; "
+                        f"remaining retries: {max_retries - attempt}."
+                    )
+                    continue
+                raise AgnesVideoError(
+                    f"Clip {index}/5 failed technical video QA after "
+                    f"{max_retries + 1} generation attempts: {exc}"
+                ) from exc
 
             review = review_clip_with_qwen(
                 output_path,
