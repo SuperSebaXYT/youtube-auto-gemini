@@ -548,10 +548,14 @@ def _parse_review(text: str) -> dict:
     if not isinstance(hard_failures, list):
         raise AgnesVideoError("Qwen QA must explicitly return a hard_failures list.")
     evidence = result.get("evidence")
-    if not isinstance(evidence, dict) or any(
-        not str(evidence.get(axis, "")).strip() for axis in required_axes
-    ):
+    if not isinstance(evidence, dict):
         raise AgnesVideoError("Qwen QA must provide concrete evidence for all six dimensions.")
+    for axis in required_axes:
+        detail = str(evidence.get(axis, "")).strip()
+        if len(detail) < 20 or not re.search(r"\\bframes?\\s*#?\\s*\\d+", detail, re.I):
+            raise AgnesVideoError(
+                f"Qwen QA evidence for {axis} must cite specific sampled frame numbers."
+            )
     reason = str(result.get("reason") or "").strip()
     if not reason:
         raise AgnesVideoError("Qwen QA must provide an evidence-based reason.")
@@ -603,7 +607,7 @@ Treat them as a time sequence. Do not infer motion or details that are not visib
 TOPIC: {topic}
 NARRATION SECTION: {section}
 
-For EACH dimension, score 0-10 and cite specific visible evidence:
+For EACH dimension, score 0-10 and cite specific visible evidence. Every evidence string MUST name sampled frame numbers, for example 'Frames 2-4 show...':
 - species_match: correct exact animal, unmistakable identity, consistent anatomy.
 - action_match: visible behavior actually demonstrates the narration, not a generic animal shot.
 - image_quality: sharp subject detail, clean resolution, no blockiness, blur, pixelation, noise or compression damage.
@@ -633,12 +637,12 @@ Return exactly one JSON object with this schema:
     "composition": 0.0
   }},
   "evidence": {{
-    "species_match": "what is visibly identifiable",
-    "action_match": "which visible frames demonstrate the action",
-    "image_quality": "visible sharpness and defects",
-    "photorealism": "visible anatomy, texture and lighting evidence",
-    "temporal_consistency": "changes or repeated/frozen frames observed",
-    "composition": "subject size, clarity and framing"
+    "species_match": "Frames 1-3 show the identifiable animal",
+    "action_match": "Frames 4-6 visibly demonstrate the described action",
+    "image_quality": "Frames 2 and 8 show sharp detail and no pixelation",
+    "photorealism": "Frames 3-5 show plausible anatomy, texture and lighting",
+    "temporal_consistency": "Frames 1-12 show consistent anatomy and scene continuity",
+    "composition": "Frames 2 and 7 show a clear, prominent, well-framed subject"
   }},
   "hard_failures": [],
   "issues": [],
