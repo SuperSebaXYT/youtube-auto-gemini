@@ -37,8 +37,9 @@ POLL_INTERVAL_SECONDS = 10
 GENERATION_TIMEOUT_SECONDS = 900
 DOWNLOAD_TIMEOUT_SECONDS = 180
 REVIEW_FRAME_COUNT = 12
-MIN_APPROVAL_SCORE = 8.0
-MIN_AXIS_SCORE = 7.5
+MIN_APPROVAL_SCORE = 8.5
+MIN_AXIS_SCORE = 8.0
+MIN_IMAGE_QUALITY_SCORE = 8.5
 MIN_VIDEO_BITRATE = 500_000
 MAX_CLIP_RETRIES = int(os.environ.get("AGNES_CLIP_MAX_RETRIES", "2"))
 
@@ -473,9 +474,9 @@ def _validate_generated_motion(video_path: Path) -> None:
     for previous, current in zip(frames, frames[1:]):
         delta = sum(abs(left - right) for left, right in zip(previous, current)) / frame_size
         differences.append(delta)
-        if delta >= 0.35:
+        if delta >= 1.25:
             distinct.add(current)
-    active_pairs = sum(value >= 0.35 for value in differences)
+    active_pairs = sum(value >= 1.25 for value in differences)
     if len(distinct) < 4 or active_pairs < 3:
         raise AgnesVideoError("Generated clip appears frozen or nearly static: "
             f"{len(distinct)} distinct sampled frames, {active_pairs} motion transitions.")
@@ -552,7 +553,7 @@ def _parse_review(text: str) -> dict:
         raise AgnesVideoError("Qwen QA must provide concrete evidence for all six dimensions.")
     for axis in required_axes:
         detail = str(evidence.get(axis, "")).strip()
-        if len(detail) < 20 or not re.search(r"\\bframes?\\s*#?\\s*\\d+", detail, re.I):
+        if len(detail) < 20 or not re.search(r"\bframes?\s*#?\s*\d+", detail, re.I):
             raise AgnesVideoError(
                 f"Qwen QA evidence for {axis} must cite specific sampled frame numbers."
             )
@@ -566,6 +567,7 @@ def _parse_review(text: str) -> dict:
     result["approved"] = bool(
         result["approved"] and score >= MIN_APPROVAL_SCORE
         and min(normalized_axes.values()) >= MIN_AXIS_SCORE
+        and normalized_axes["image_quality"] >= MIN_IMAGE_QUALITY_SCORE
         and not result["hard_failures"]
     )
     if not result["approved"]:
@@ -574,8 +576,9 @@ def _parse_review(text: str) -> dict:
         if score < MIN_APPROVAL_SCORE:
             result["issues"].append(f"Overall score {score:.1f}/10 is below {MIN_APPROVAL_SCORE:.1f}.")
         for axis, value in normalized_axes.items():
-            if value < MIN_AXIS_SCORE:
-                result["issues"].append(f"{axis} score {value:.1f}/10 is below {MIN_AXIS_SCORE:.1f}.")
+            threshold = MIN_IMAGE_QUALITY_SCORE if axis == "image_quality" else MIN_AXIS_SCORE
+            if value < threshold:
+                result["issues"].append(f"{axis} score {value:.1f}/10 is below {threshold:.1f}.")
         result["issues"].extend(result["hard_failures"])
     return result
 
