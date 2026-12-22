@@ -251,6 +251,23 @@ def _submit_generation(prompt: str, seed: int) -> str:
             time.sleep(delay)
             continue
 
+        # A full generation queue is a capacity signal, not a generic server
+        # crash. Give Agnes time to drain queued jobs before resubmitting the
+        # exact same scene; respect Retry-After when the gateway provides it.
+        if response.status_code == 503 and "video_queue_full" in response.text.casefold():
+            delay = max(300.0, _retry_after(response, 300.0))
+            if attempt >= 3:
+                raise AgnesVideoError(
+                    "Agnes generation queue remained full after four submissions "
+                    f"and capacity backoff: HTTP 503 {response.text[:400]}"
+                )
+            print(
+                f"Agnes generation queue is full; waiting {delay:.0f}s "
+                f"before retry {attempt + 2}/4."
+            )
+            time.sleep(delay)
+            continue
+
         if response.status_code in (408, 500, 502, 503, 504, 520, 522, 524):
             delay = max(90.0, min(90.0 * (2 ** attempt), 900.0))
             if attempt >= 3:
