@@ -445,7 +445,7 @@ def generate_actual_topics(config, queries, used_topics, used_species, count=30)
         "AI Topic Generation",
         "Generate specific, accurate, high-retention animal and wildlife Shorts topics.",
         f"""
-Generate up to {count} concrete topics using ONLY the selected {len(queries)} approved prompts below. Include
+Generate between 3 and {count} concrete topics using ONLY the selected {len(queries)} approved prompts below. At least three valid, distinct, unused species topics are required. Include
 both direction-based and random-discovery prompts; aim for at least one
 third of topics to come from random discovery.
 
@@ -514,9 +514,9 @@ ALL-TIME USED SPECIES:
             if str(item.get("source", "")).casefold() == "random_discovery"
             else "direction",
         })
-    if len(output) < 5:
+    if len(output) < 3:
         raise RuntimeError(
-            "AI Topic Generation returned fewer than three valid topics "
+            f"AI Topic Generation returned only {len(output)} valid topics; at least three are required "
             "after all-time species and duplicate filtering."
         )
     return output

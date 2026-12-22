@@ -34,11 +34,7 @@ from src.generate_script import (
 )
 from src.quality_gate import validate_and_repair
 from src.tts import synthesize_speech
-from src.fetch_stock import (
-    CommonsRateLimitError,
-    fetch_clips_for_topic,
-    fetch_clips_for_shots,
-)
+from src.fetch_stock import fetch_clips_for_topic
 from src.assemble_video import assemble_video
 from src.generate_thumbnail import generate_thumbnail
 from src.generate_kids_video import generate_kids_video
@@ -466,75 +462,34 @@ def _run_once(
 
         else:
 
-            # -------------------------------------------------
-            # IMPORTANT:
-            #
-            # Short = 15 visual clips
-            # Long  = 30 visual clips
-            #
-            # assemble_video.py distributes the audio duration
-            # across these clips, resulting in approximately
-            # 3-second visual changes for a 45-second Short
-            # and approximately 10 seconds for a 300-second
-            # long-form video.
-            # -------------------------------------------------
-
-            clip_count = 15 if is_short else 30
+            # Cosmic Curious uses five 12-second Agnes clips. Other channels
+            # retain their existing footage retrieval behavior.
+            clip_count = 5 if channel_id == "cosmic_curious" else (15 if is_short else 30)
 
             clips_dir = tmp / "clips"
-
             orientation = "portrait" if is_short else "landscape"
 
             if channel_id == "cosmic_curious":
-                from src.agents.visual_agent import plan as plan_visuals
+                from src.agnes_video import (
+                    calculate_section_durations,
+                    generate_video_clips,
+                )
 
-                print("Cosmic Curious: building narration-synced animal shot plan...")
-
-                clip_paths = None
-
-                try:
-                    visual_plan = plan_visuals(
-                        topic,
-                        script_text,
-                        shot_count=clip_count,
-                        title=editorial_title,
-                    )
-                    shots = (
-                        visual_plan.get("shots", [])
-                        if isinstance(visual_plan, dict)
-                        else []
-                    )
-
-                    if len(shots) != clip_count:
-                        raise RuntimeError(
-                            "Visual Director did not return exactly "
-                            f"{clip_count} shots (received {len(shots)}). "
-                            "Upload blocked."
-                        )
-
-                    clip_paths = fetch_clips_for_shots(
-                        shots,
-                        str(clips_dir),
-                        orientation=orientation,
-                    )
-
-                except CommonsRateLimitError:
-                    # A global Commons throttle is not a species/footage failure.
-                    # Stop this run and let the scheduler retry the same slot later.
-                    raise
-
-                except Exception as exc:
-                    raise VisualSourcingFailedError(
-                        "Cosmic Curious could not source enough verified footage "
-                        "for the selected species. Refusing unrelated stock footage. "
-                        f"Details: {str(exc)[:300]}"
-                    ) from exc
-
-                if not clip_paths:
-                    raise RuntimeError(
-                        "Cosmic Curious visual sourcing returned no verified "
-                        "animal clips; upload blocked."
-                    )
+                print(
+                    "Cosmic Curious: generating five 12-second Agnes scenes "
+                    "with independent Qwen visual QA..."
+                )
+                clip_paths = generate_video_clips(
+                    topic,
+                    script_text,
+                    str(clips_dir),
+                    clip_count=5,
+                    clip_seconds=12,
+                )
+                print(
+                    "Agnes + Qwen: all five clips passed visual QA; "
+                    "ready for narration synchronization."
+                )
             else:
                 clip_paths = fetch_clips_for_topic(
                     topic,
@@ -547,16 +502,29 @@ def _run_once(
                 f"Downloaded {len(clip_paths)} clips"
             )
 
+            clip_durations = None
+            if channel_id == "cosmic_curious":
+                clip_durations = calculate_section_durations(
+                    script_text,
+                    str(timing_path),
+                    audio_path=str(audio_path),
+                )
+                print(
+                    "Agnes scene timing mapped to narration: "
+                    + ", ".join(f"{value:.2f}s" for value in clip_durations)
+                )
+
             assemble_video(
                 clip_paths,
                 str(audio_path),
                 str(timing_path),
                 str(output_path),
                 portrait=is_short,
+                clip_durations=clip_durations,
             )
 
-            # The assembled video no longer needs the downloaded source clips.
-            # Keep only Commons attribution metadata for the upload description.
+            # The assembled video no longer needs the temporary source clips.
+            # Optional source-credit metadata is retained for providers that use it.
             removed_clip_files = 0
             if clips_dir.exists():
                 for clip_file in clips_dir.iterdir():
@@ -565,7 +533,7 @@ def _run_once(
                         removed_clip_files += 1
             print(
                 f"Clip cleanup after assembly: removed {removed_clip_files} "
-                "temporary/saved source clip file(s)."
+                "temporary source clip file(s)."
             )
 
         print(

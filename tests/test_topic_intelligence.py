@@ -160,5 +160,35 @@ class TopicIntelligenceTests(unittest.TestCase):
         self.assertNotIn("Canis lupus", {item["scientific_name"] for item in topics})
 
 
+    def test_topic_generation_accepts_three_valid_unused_candidates(self):
+        response = {
+            "topics": [
+                {"topic": "How the kiwi detects prey underground", "animal": "Kiwi",
+                 "scientific_name": "Apteryx australis"},
+                {"topic": "How the sidewinder moves across sand", "animal": "Sidewinder rattlesnake",
+                 "scientific_name": "Crotalus cerastes"},
+                {"topic": "How the cone snail catches fish", "animal": "Geography cone",
+                 "scientific_name": "Conus geographus"},
+            ]
+        }
+        with patch(
+            "src.agents.topic_intelligence.run_json_batch",
+            return_value=response,
+        ):
+            topics = generate_actual_topics(
+                {"display_name": "Cosmic Curious", "tone": "curious"},
+                [],
+                [],
+                [],
+                count=30,
+            )
+
+        self.assertEqual(len(topics), 3)
+        self.assertEqual(
+            len({item["scientific_name"] for item in topics}),
+            3,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
