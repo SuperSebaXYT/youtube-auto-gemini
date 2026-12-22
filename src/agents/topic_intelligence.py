@@ -551,9 +551,33 @@ def build_topic_candidates(config, signals, used_topics, used_species, winner_co
         f"AI Topic Query QA: {len(queries)} best prompts selected "
         f"({random_queries} random-discovery)."
     )
-    candidates = generate_actual_topics(
-        config, queries, used_topics, used_species, count
-    )
+    # A single model response can contain many unusable entries (invalid
+    # binomials, already-used species, or duplicate common names). Retry the
+    # generation stage with a larger requested pool instead of failing the
+    # entire publishing run after the first filtered batch.
+    candidates = None
+    last_generation_error = None
+    for generation_attempt in range(1, 4):
+        requested_count = count * generation_attempt
+        try:
+            candidates = generate_actual_topics(
+                config, queries, used_topics, used_species, requested_count
+            )
+            break
+        except RuntimeError as exc:
+            if "valid topics" not in str(exc):
+                raise
+            last_generation_error = exc
+            print(
+                "WARNING: Topic Intelligence produced too few unused species "
+                f"topics; retrying generation with a requested batch size of {requested_count} "
+                f"candidate slots (attempt {generation_attempt + 1}/3)."
+            )
+    if candidates is None:
+        raise RuntimeError(
+            "Topic Intelligence could not produce three valid unused species "
+            f"topics after three generation batches: {last_generation_error}"
+        )
     random_candidates = sum(x["source"] == "random_discovery" for x in candidates)
     print(
         f"AI Topic Generation: {len(candidates)} concrete topics, "

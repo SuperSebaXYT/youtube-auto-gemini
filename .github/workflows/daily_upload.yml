@@ -7,6 +7,8 @@ concurrency:
   cancel-in-progress: false
 
 on:
+  schedule:
+    - cron: "*/20 * * * *"
   workflow_dispatch:
     inputs:
       channel:
@@ -154,7 +156,7 @@ jobs:
             ${{ inputs.dry_run == true && '--dry-run' || '' }}
 
       - name: Scheduler run
-        if: github.event_name == 'workflow_dispatch' && inputs.channel == '' && inputs.force_run != true
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.channel == '' && inputs.force_run != true)
         env:
           FREEINFERENCE_API_KEY: ${{ secrets.FREEINFERENCE_API_KEY }}
           FREEINFERENCE_BASE_URL: https://freeinference.org/v1
