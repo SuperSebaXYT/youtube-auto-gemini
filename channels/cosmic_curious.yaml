@@ -8,7 +8,7 @@ niche: "Animals & wildlife facts"
 tone: "curious, surprising, energetic, punchy, conversational — like telling a friend an amazing animal fact"
 
 video_length_seconds: 300
-short_length_seconds: 45
+short_length_seconds: 60
 
 voice: "en-US-GuyNeural"
 languages: ["en"]
