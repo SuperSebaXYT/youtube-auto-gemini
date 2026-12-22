@@ -624,8 +624,8 @@ or captions/text/logos/watermarks. List every hard failure explicitly.
 
 Do not award a high score because the clip is attractive if it fails the narration. A generic portrait is
 NOT a match for an action-specific narration section. Never guess. If evidence is uncertain, score lower.
-Approve only when overall score is at least 8.0/10, EVERY dimension is at least 7.5/10,
-and hard_failures is empty. The approved boolean must follow those rules.
+Approve only when overall score is at least 8.5/10, EVERY dimension is at least 8.0/10,
+image_quality is at least 8.5/10, and hard_failures is empty. The approved boolean must follow those rules.
 
 Return exactly one JSON object with this schema:
 {{
