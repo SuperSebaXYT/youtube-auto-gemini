@@ -570,7 +570,7 @@ def build_topic_candidates(config, signals, used_topics, used_species, winner_co
             last_generation_error = exc
             print(
                 "WARNING: Topic Intelligence produced too few unused species "
-                f"topics; retrying generation with up to {requested_count * 2} "
+                f"topics; retrying generation with a requested batch size of {requested_count} "
                 f"candidate slots (attempt {generation_attempt + 1}/3)."
             )
     if candidates is None:
