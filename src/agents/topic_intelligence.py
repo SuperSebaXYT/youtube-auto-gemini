@@ -529,23 +529,49 @@ def build_topic_candidates(config, signals, used_topics, used_species, winner_co
     print(f"Topic Search: {len(directions)} directions found.")
     approved = topic_search_qa(directions, winner_context, used_topics, used_species)
     print(f"Topic Search QA: evaluated all {len(directions)}; {len(approved)} passed.")
-    generated_queries = generate_queries(
-        approved, count=30, random_count=8, winner_context=winner_context
-    )
-    random_generated = sum(
-        x["source"] == "random_discovery" for x in generated_queries
-    )
-    print(
-        f"AI Query Generation: {len(generated_queries)} prompts created, "
-        f"{random_generated} random-discovery prompts."
-    )
-    queries = rank_queries(
-        generated_queries,
-        winner_context,
-        used_topics,
-        used_species,
-        top_n=10,
-    )
+    # Query QA can legitimately reject a large share of a generated batch.
+    # Do not weaken QA or accept rejected prompts: generate a larger, fresh
+    # candidate pool and evaluate it again before failing the publishing run.
+    queries = None
+    last_query_error = None
+    for query_attempt, query_count in enumerate((30, 40, 50), start=1):
+        generated_queries = generate_queries(
+            approved,
+            count=query_count,
+            random_count=max(8, query_count // 4),
+            winner_context=winner_context,
+        )
+        random_generated = sum(
+            x["source"] == "random_discovery" for x in generated_queries
+        )
+        print(
+            f"AI Query Generation attempt {query_attempt}/3: "
+            f"{len(generated_queries)} prompts created, "
+            f"{random_generated} random-discovery prompts."
+        )
+        try:
+            queries = rank_queries(
+                generated_queries,
+                winner_context,
+                used_topics,
+                used_species,
+                top_n=10,
+            )
+            break
+        except RuntimeError as exc:
+            if "approved only" not in str(exc):
+                raise
+            last_query_error = exc
+            if query_attempt < 3:
+                print(
+                    "WARNING: Topic Query QA approved too few prompts; "
+                    f"regenerating a larger pool ({query_count + 10} prompts)."
+                )
+    if not queries:
+        raise RuntimeError(
+            "Topic Query QA could not approve the minimum number of prompts "
+            f"after three fresh batches: {last_query_error}"
+        )
     random_queries = sum(x["source"] == "random_discovery" for x in queries)
     print(
         f"AI Topic Query QA: {len(queries)} best prompts selected "
